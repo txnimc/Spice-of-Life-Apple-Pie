@@ -63,7 +63,8 @@ public final class AttributeBenefit extends Benefit {
         }
 
         attr.removeModifier(modifier);
-        attr.addPermanentModifier(modifier);
+        // Food benefits are recalculated on login. Persisting them leaves old UUIDs after a restart.
+        attr.addTransientModifier(modifier);
 
         if (isMaxHealth && !ConfigHandler.isFirstAid) {
             // increase current health proportionally
