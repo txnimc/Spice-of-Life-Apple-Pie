@@ -1,78 +1,31 @@
 package com.tarinoita.solsweetpotato;
 
-import com.tarinoita.solsweetpotato.client.ContainerScreenRegistry;
-import com.tarinoita.solsweetpotato.client.SOLClientRegistry;
-import com.tarinoita.solsweetpotato.communication.ConfigMessage;
-import com.tarinoita.solsweetpotato.communication.FoodListMessage;
-import com.tarinoita.solsweetpotato.item.foodcontainer.FoodContainerScreen;
+import com.tarinoita.solsweetpotato.communication.Network;
+import com.tarinoita.solsweetpotato.platform.Platform;
+import net.minecraft.resources.Identifier;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import toni.lib.utils.VersionUtils;
 
-import net.minecraft.client.gui.screens.MenuScreens;
-import net.minecraft.core.registries.Registries;
-import net.minecraft.resources.ResourceLocation;
-import net.minecraft.world.item.CreativeModeTab;
-import net.minecraft.world.item.CreativeModeTabs;
-import net.minecraftforge.api.distmarker.Dist;
-import net.minecraftforge.eventbus.api.SubscribeEvent;
-import net.minecraftforge.fml.DistExecutor;
-import net.minecraftforge.fml.ModList;
-import net.minecraftforge.fml.common.Mod;
-import net.minecraftforge.fml.event.lifecycle.FMLClientSetupEvent;
-import net.minecraftforge.fml.event.lifecycle.FMLCommonSetupEvent;
-import net.minecraftforge.fml.javafmlmod.FMLJavaModLoadingContext;
-import net.minecraftforge.network.NetworkRegistry;
-import net.minecraftforge.network.simple.SimpleChannel;
-import net.minecraftforge.registries.DeferredRegister;
-import net.minecraftforge.registries.RegistryObject;
-import org.apache.logging.log4j.LogManager;
-import org.apache.logging.log4j.Logger;
+/** Common entry point. Every loader's entry class (platform/&lt;loader&gt;) calls {@link #init} first, on the client and on a dedicated server. */
+public final class SOLSweetPotato {
+    public static final String MOD_ID = "solapplepie";
+    public static final String NAME = "Spice of Life: Apple Pie Edition";
+    public static final Logger LOGGER = LoggerFactory.getLogger(NAME);
 
-import static net.minecraftforge.fml.common.Mod.EventBusSubscriber.Bus.MOD;
+    /** Opens the food book's screen; the client sets it. */
+    public static Runnable openFoodBook = () -> { };
 
-@Mod(SOLSweetPotato.MOD_ID)
-@Mod.EventBusSubscriber(modid = SOLSweetPotato.MOD_ID, bus = MOD)
-public final class SOLSweetPotato
-{
-	public static final String MOD_ID = "solapplepie";
-	
-	public static final Logger LOGGER = LogManager.getLogger(MOD_ID);
+    private SOLSweetPotato() {
+    }
 
-	public static boolean HasFarmersDelight() { return ModList.get().isLoaded("farmersdelight"); }
-	public static boolean HasPamsHarvestcraft() { return ModList.get().isLoaded("pamhc2foodcore"); }
+    public static Identifier resourceLocation(String path) {
+        return VersionUtils.resource(MOD_ID, path);
+    }
 
-	private static final String PROTOCOL_VERSION = "1.0";
-	public static SimpleChannel channel = NetworkRegistry.ChannelBuilder
-		.named(resourceLocation("main"))
-		.clientAcceptedVersions(PROTOCOL_VERSION::equals)
-		.serverAcceptedVersions(PROTOCOL_VERSION::equals)
-		.networkProtocolVersion(() -> PROTOCOL_VERSION)
-		.simpleChannel();
-	
-	public static ResourceLocation resourceLocation(String path) {
-		return new ResourceLocation(MOD_ID, path);
-	}
-
-	@SubscribeEvent
-	public static void setUp(FMLCommonSetupEvent event) {
-		channel.messageBuilder(FoodListMessage.class, 0)
-			.encoder(FoodListMessage::write)
-			.decoder(FoodListMessage::new)
-			.consumerMainThread(FoodListMessage::handle)
-			.add();
-
-		channel.messageBuilder(ConfigMessage.class, 1)
-				.encoder(ConfigMessage::write)
-				.decoder(ConfigMessage::new)
-				.consumerMainThread(ConfigMessage::handle)
-				.add();
-	}
-
-	@SubscribeEvent
-	public static void setupClient(FMLClientSetupEvent event) {
-		event.enqueueWork(() -> { MenuScreens.register(ContainerScreenRegistry.FOOD_CONTAINER.get(), FoodContainerScreen::new); });
-	}
-
-	public SOLSweetPotato() {
-		SOLSweetPotatoConfig.setUp();
-		ContainerScreenRegistry.MENU_TYPES.register(FMLJavaModLoadingContext.get().getModEventBus());
-	}
+    public static void init(Platform platform) {
+        Platform.set(platform);
+        Network.register();
+        LOGGER.info("{} loaded on {}", NAME, platform.loader());
+    }
 }

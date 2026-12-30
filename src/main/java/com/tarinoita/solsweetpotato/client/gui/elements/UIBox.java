@@ -1,30 +1,28 @@
 package com.tarinoita.solsweetpotato.client.gui.elements;
 
-import net.minecraft.client.gui.GuiGraphics;
-
-import java.awt.*;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
 
 public class UIBox extends UIElement {
-	public static UIBox horizontalLine(int minX, int maxX, int y, Color color) {
-		return new UIBox(new Rectangle(minX, y, maxX + 1 - minX, 1), color);
-	}
-	
-	public static UIBox verticalLine(int x, int minY, int maxY, Color color) {
-		return new UIBox(new Rectangle(x, minY, 1, maxY + 1 - minY), color);
-	}
-	
-	public Color color;
-	
-	public UIBox(Rectangle frame, Color color) {
-		super(frame);
-		
-		this.color = color;
-	}
-	
-	@Override
-	protected void render(GuiGraphics matrices) {
-		super.render(matrices);
+    public static UIBox horizontalLine(int minX, int maxX, int y, int color) {
+        return new UIBox(new Rectangle(minX, y, maxX + 1 - minX, 1), color);
+    }
 
-		matrices.fill(frame.x, frame.y, frame.x + frame.width, frame.y + frame.height, color.getRGB());
-	}
+    public static UIBox verticalLine(int x, int minY, int maxY, int color) {
+        return new UIBox(new Rectangle(x, minY, 1, maxY + 1 - minY), color);
+    }
+
+    public int color;
+
+    public UIBox(Rectangle frame, int color) {
+        super(frame);
+
+        this.color = color;
+    }
+
+    @Override
+    protected void render(GuiGraphicsExtractor graphics) {
+        super.render(graphics);
+
+        graphics.fill(frame.x, frame.y, frame.x + frame.width, frame.y + frame.height, color);
+    }
 }

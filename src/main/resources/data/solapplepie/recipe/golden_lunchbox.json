@@ -1,0 +1,16 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "misc",
+  "pattern": [
+    " A ",
+    "ABA",
+    "AAA"
+  ],
+  "key": {
+    "A": "minecraft:gold_ingot",
+    "B": "solapplepie:lunchbox"
+  },
+  "result": {
+    "id": "solapplepie:golden_lunchbox"
+  }
+}

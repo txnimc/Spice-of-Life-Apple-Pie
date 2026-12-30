@@ -1,0 +1,22 @@
+{
+  "tiers": {
+    "quick": [
+      {"targets": ["26.4.1-fabric"], "mode": "server", "script": "server/smoke.txt"}
+    ],
+    "servers": [
+      {"targets": "all", "mode": "server", "script": "server/smoke.txt"}
+    ],
+    "full": [
+      {"targets": "all", "mode": "server", "script": "server/smoke.txt"},
+      {"targets": "all", "mode": "client", "script": "client/smoke.txt"},
+      {"targets": "all", "mode": "client", "script": "client/food.txt"},
+      {"targets": "all", "mode": "client", "script": "client/lunchbox.txt"},
+      {"targets": "all", "mode": "client", "script": "client/book.txt"}
+    ],
+    "food": [
+      {"targets": "all", "mode": "client", "script": "client/food.txt"},
+      {"targets": "all", "mode": "client", "script": "client/lunchbox.txt"},
+      {"targets": "all", "mode": "client", "script": "client/book.txt"}
+    ]
+  }
+}

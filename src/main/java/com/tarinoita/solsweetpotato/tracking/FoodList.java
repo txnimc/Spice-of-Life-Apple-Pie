@@ -1,286 +1,189 @@
 package com.tarinoita.solsweetpotato.tracking;
 
-import com.tarinoita.solsweetpotato.ConfigHandler;
 import com.tarinoita.solsweetpotato.SOLSweetPotatoConfig;
 import com.tarinoita.solsweetpotato.api.FoodCapability;
-import com.tarinoita.solsweetpotato.api.SOLSweetPotatoAPI;
-import org.apache.commons.lang3.tuple.ImmutablePair;
-import org.apache.commons.lang3.tuple.Pair;
-import net.minecraft.core.Direction;
-import net.minecraft.nbt.*;
+import com.tarinoita.solsweetpotato.tracking.benefits.EffectBenefit;
+import com.tarinoita.solsweetpotato.util.Edible;
+import com.tarinoita.solsweetpotato.util.Nbt;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.Item;
-import net.minecraftforge.common.capabilities.Capability;
-import net.minecraftforge.common.util.LazyOptional;
+import net.minecraft.world.item.ItemStack;
 
-import javax.annotation.Nullable;
-import javax.annotation.ParametersAreNonnullByDefault;
-import java.util.*;
-
-@ParametersAreNonnullByDefault
+/** What a player has eaten lately. It is part of the player (PlayerMixin) and saved with them. */
 public final class FoodList implements FoodCapability {
-	private static final String NBT_KEY_FOOD_LIST = "foodList";
-	private static final String NBT_KEY_UNIQUE_FOOD = "food";
-	private static final String NBT_KEY_LAST_EATEN = "lastEaten";
-	private static final String NBT_KEY_FOODS_EATEN = "foodsEaten";
-	
-	public static FoodList get(Player player) {
-		return (FoodList) player.getCapability(SOLSweetPotatoAPI.foodCapability)
-			.orElseThrow(FoodListNotFoundException::new);
-	}
+    /** Where it is in the player's save. */
+    public static final String SAVE_KEY = "solapplepie:food";
 
-	private static final int MAX_FOODS_EATEN = 1000;
-	private int foodsEaten = 0;
-	// Keys - foods eaten, Values - lastEaten, i.e. # meals ago the food was last eaten
-	private final Map<FoodInstance, Integer> uniqueFoods = new HashMap<>();
-	
-	public FoodList() {}
-	
-	private final LazyOptional<FoodList> capabilityOptional = LazyOptional.of(() -> this);
-	
-	@Override
-	public <T> LazyOptional<T> getCapability(Capability<T> capability, @Nullable Direction side) {
-		return capability == SOLSweetPotatoAPI.foodCapability ? capabilityOptional.cast() : LazyOptional.empty();
-	}
+    private static final String NBT_KEY_FOOD_LIST = "foodList";
+    private static final String NBT_KEY_UNIQUE_FOOD = "food";
+    private static final String NBT_KEY_LAST_EATEN = "lastEaten";
+    private static final String NBT_KEY_INGREDIENTS = "ingredients";
+    private static final String NBT_KEY_VALUE = "value";
+    private static final String NBT_KEY_FOODS_EATEN = "foodsEaten";
+    private static final int MAX_FOODS_EATEN = 1000;
 
-	@Nullable
-	private CompoundTag serializeUniqueFood(Map.Entry<FoodInstance, Integer> foodPair) {
-		FoodInstance food = foodPair.getKey();
-		Integer lastEaten = foodPair.getValue();
+    /** The copy of the player at this computer: their player object is a new one after every respawn. */
+    public static final FoodList CLIENT = new FoodList();
 
-		String encodedFood = food.encode();
-		if (encodedFood == null) {
-			return null;
-		}
+    private int foodsEaten = 0;
+    // Keys - foods eaten, Values - lastEaten, i.e. # meals ago the food was last eaten
+    private final Map<FoodInstance, Integer> uniqueFoods = new HashMap<>();
 
-		CompoundTag tag = new CompoundTag();
-		StringTag s = StringTag.valueOf(encodedFood);
-		FloatTag i = FloatTag.valueOf(lastEaten);
-		tag.put(NBT_KEY_UNIQUE_FOOD, s);
-		tag.put(NBT_KEY_LAST_EATEN, i);
+    /** The effects the player gets for it. */
+    public final List<EffectBenefit> activeEffects = new ArrayList<>();
+    /** Whether the player's client still has to be told: about the rules, about the foods. */
+    public boolean rulesUnsent = true, foodsUnsent = true;
+    /** Whether the player got their benefits since they were loaded. */
+    public boolean started;
 
-		return tag;
-	}
-	
-	/** used for persistent storage */
-	@Override
-	public CompoundTag serializeNBT() {
-		CompoundTag tag = new CompoundTag();
-		
-		ListTag list = new ListTag();
+    public static FoodList get(Player player) {
+        return player.level().isClientSide() ? CLIENT : ((FoodHolder) player).solapplepie$foodList();
+    }
 
-		uniqueFoods.entrySet().stream()
-			.map(this::serializeUniqueFood)
-			.filter(Objects::nonNull)
-			.forEach(list::add);
-		tag.put(NBT_KEY_FOOD_LIST, list);
-		tag.put(NBT_KEY_FOODS_EATEN, IntTag.valueOf(foodsEaten));
+    @Override
+    public CompoundTag serializeNBT() {
+        CompoundTag tag = new CompoundTag();
+        ListTag list = new ListTag();
+        uniqueFoods.forEach((food, lastEaten) -> {
+            CompoundTag entry = new CompoundTag();
+            entry.putString(NBT_KEY_UNIQUE_FOOD, food.encode());
+            entry.putFloat(NBT_KEY_LAST_EATEN, lastEaten);
+            if (!food.ingredients.isEmpty()) {
+                entry.putString(NBT_KEY_INGREDIENTS, food.ingredients);
+                entry.putFloat(NBT_KEY_VALUE, (float) food.value);
+            }
+            list.add(entry);
+        });
+        tag.put(NBT_KEY_FOOD_LIST, list);
+        tag.putInt(NBT_KEY_FOODS_EATEN, foodsEaten);
+        return tag;
+    }
 
-		return tag;
-	}
+    @Override
+    public void deserializeNBT(CompoundTag tag) {
+        uniqueFoods.clear();
+        for (CompoundTag entry : Nbt.getCompounds(tag, NBT_KEY_FOOD_LIST)) {
+            FoodInstance food = FoodInstance.decode(Nbt.getString(entry, NBT_KEY_UNIQUE_FOOD));
+            if (food == null) continue;
+            String ingredients = Nbt.getString(entry, NBT_KEY_INGREDIENTS);
+            if (!ingredients.isEmpty()) food = new FoodInstance(food.item, ingredients, Nbt.getFloat(entry, NBT_KEY_VALUE));
+            uniqueFoods.put(food, Math.round(Nbt.getFloat(entry, NBT_KEY_LAST_EATEN)));
+        }
+        foodsEaten = Nbt.getInt(tag, NBT_KEY_FOODS_EATEN);
+    }
 
-	@Nullable
-	private Pair<FoodInstance, Integer> deserializeUniqueFood(Pair<String, Float> encoded) {
-		FoodInstance uniqueFood = FoodInstance.decode(encoded.getKey());
-		Integer lastEaten = Math.round(encoded.getValue());
+    public void addFood(Item food) {
+        addFood(new FoodInstance(food));
+    }
 
-		if (uniqueFood == null)
-			return null;
+    public void addFood(FoodInstance food) {
+        boolean counts = SOLSweetPotatoConfig.shouldCount(food.item);
+        if (!counts && !SOLSweetPotatoConfig.shouldForbiddenCount()) return;
+        if (foodsEaten < MAX_FOODS_EATEN) foodsEaten++;
+        uniqueFoods.replaceAll((eaten, lastEaten) -> lastEaten + 1);
+        uniqueFoods.values().removeIf(lastEaten -> lastEaten >= SOLSweetPotatoConfig.size());
+        if (!counts) return;
+        // out first: the new one may be worth something else
+        uniqueFoods.remove(food);
+        uniqueFoods.put(food, 0);
+    }
 
-		return new ImmutablePair<>(uniqueFood, lastEaten);
-	}
+    /** @return the change in food diversity from eating the food. */
+    public double simulateFoodAdd(Item food) {
+        return simulateFoodAdd(new FoodInstance(food));
+    }
 
-	/** used for persistent storage */
-	@Override
-	public void deserializeNBT(CompoundTag tag) {
-		ListTag list = tag.getList(NBT_KEY_FOOD_LIST, Tag.TAG_COMPOUND);
+    public double simulateFoodAdd(FoodInstance food) {
+        boolean counts = SOLSweetPotatoConfig.shouldCount(food.item);
+        if (!counts && !SOLSweetPotatoConfig.shouldForbiddenCount()) return 0;
+        double change = counts ? calculateDiversityContribution(food, 0) : 0;
+        for (Map.Entry<FoodInstance, Integer> entry : uniqueFoods.entrySet()) {
+            int lastEaten = entry.getValue() + 1;
+            change -= calculateDiversityContribution(entry.getKey(), entry.getValue());
+            boolean replaced = counts && entry.getKey().equals(food);
+            if (!replaced && lastEaten < SOLSweetPotatoConfig.size()) change += calculateDiversityContribution(entry.getKey(), lastEaten);
+        }
+        return change;
+    }
 
-		uniqueFoods.clear();
-		list.stream()
-			.map(nbt-> (CompoundTag) nbt)
-			.map(nbt -> new ImmutablePair<>(nbt.getString(NBT_KEY_UNIQUE_FOOD), nbt.getFloat(NBT_KEY_LAST_EATEN)))
-			.map(this::deserializeUniqueFood)
-			.filter(Objects::nonNull)
-			.forEach(pair -> uniqueFoods.put(pair.getKey(), pair.getValue()));
-		foodsEaten = tag.getInt(NBT_KEY_FOODS_EATEN);
-	}
+    @Override
+    public double foodDiversity() {
+        return foodDiversity(uniqueFoods.entrySet());
+    }
 
-	public void addFood(Item food, Map<FoodInstance, Integer> foodMap) {
-		if (!SOLSweetPotatoConfig.shouldCount(food) && !SOLSweetPotatoConfig.shouldForbiddenCount()) {
-			return;
-		}
+    public static double foodDiversity(Set<Map.Entry<FoodInstance, Integer>> foodData) {
+        double diversity = 0;
+        for (Map.Entry<FoodInstance, Integer> entry : foodData) diversity += calculateDiversityContribution(entry.getKey(), entry.getValue());
+        return diversity;
+    }
 
-		if (foodsEaten < MAX_FOODS_EATEN) {
-			foodsEaten++;
-		}
+    public static double calculateDiversityContribution(FoodInstance food, int lastEaten) {
+        return calculateTimePenalty(lastEaten) * getComplexity(food);
+    }
 
-		ArrayList<FoodInstance> toRemove = new ArrayList<>();
+    private static double calculateTimePenalty(int lastEaten) {
+        int size = SOLSweetPotatoConfig.size();
+        int startDecay = SOLSweetPotatoConfig.startDecay();
+        int endDecay = SOLSweetPotatoConfig.endDecay();
+        double minContribution = SOLSweetPotatoConfig.minContribution();
+        if (startDecay > endDecay || endDecay > size) return 0;
+        if (lastEaten <= startDecay) return 1;
+        if (lastEaten > endDecay) return minContribution;
+        double slope = (1 - minContribution) / (startDecay - endDecay);
+        return slope * (lastEaten - startDecay) + 1;
+    }
 
-		for (Map.Entry<FoodInstance, Integer> entry : foodMap.entrySet()) {
-			FoodInstance foodInstance = entry.getKey();
-			Integer lastEaten = entry.getValue();
+    public static double getComplexity(FoodInstance food) {
+        Double configured = SOLSweetPotatoConfig.getComplexity(food.item);
+        if (configured != null) return configured;
+        double value = food.value;
+        if (food.ingredients.isEmpty()) {
+            Edible edible = Edible.of(new ItemStack(food.item), null);
+            if (edible == null) return SOLSweetPotatoConfig.defaultContribution();
+            value = edible.value();
+        }
+        if (value < 5) return value * SOLSweetPotatoConfig.defaultContribution() / 5;
+        return SOLSweetPotatoConfig.defaultContribution() * 4 * Math.log10(value - 4) + 1;
+    }
 
-			lastEaten++;
-			foodMap.put(foodInstance, lastEaten);
+    public Set<Map.Entry<FoodInstance, Integer>> getData() {
+        return uniqueFoods.entrySet();
+    }
 
-			if (lastEaten >= SOLSweetPotatoConfig.size()) {
-				toRemove.add(foodInstance);
-			}
-		}
+    /** How many meals ago; -1 when it isn't in the list. */
+    public int getLastEaten(Item food) {
+        return getLastEaten(new FoodInstance(food));
+    }
 
-		for (FoodInstance foodInstance : toRemove) {
-			foodMap.remove(foodInstance);
-		}
+    public int getLastEaten(FoodInstance food) {
+        return uniqueFoods.getOrDefault(food, -1);
+    }
 
-		if (SOLSweetPotatoConfig.shouldCount(food)) {
-			FoodInstance newlyEaten = new FoodInstance(food);
-			foodMap.put(newlyEaten, 0);
-		}
-	}
-	
-	public void addFood(Item food) {
-		addFood(food, uniqueFoods);
-	}
+    @Override
+    public boolean hasEaten(Item food) {
+        return uniqueFoods.containsKey(new FoodInstance(food));
+    }
 
-	/**
-	 * @return The change in food diversity from eating the food.
-	 */
-	public double simulateFoodAdd(Item food) {
-		if (!SOLSweetPotatoConfig.shouldCount(food) && !SOLSweetPotatoConfig.shouldForbiddenCount()) {
-			return 0.0;
-		}
-		double change = 0.0;
+    public void clearFood() {
+        uniqueFoods.clear();
+    }
 
-		for (Map.Entry<FoodInstance, Integer> entry : uniqueFoods.entrySet()) {
-			FoodInstance foodInstance = entry.getKey();
-			Integer lastEaten = entry.getValue();
+    public Set<FoodInstance> getEatenFoods() {
+        return uniqueFoods.keySet();
+    }
 
-			double diversityContribution = calculateDiversityContribution(foodInstance, lastEaten);
-			lastEaten++;
+    public int getFoodsEaten() {
+        return foodsEaten;
+    }
 
-			if (foodInstance.getItem().equals(food)) {
-				change -= diversityContribution;
-			}
-			else if (lastEaten >= SOLSweetPotatoConfig.size()) {
-				change -= diversityContribution;
-			}
-			else {
-				double newDiversityContribution = calculateDiversityContribution(foodInstance, lastEaten);
-				change += (newDiversityContribution - diversityContribution);
-			}
-		}
-
-		if (SOLSweetPotatoConfig.shouldCount(food)) {
-			change += calculateDiversityContribution(new FoodInstance(food), 0);
-		}
-
-		return change;
-	}
-
-	@Override
-	public double foodDiversity() {
-		return foodDiversity(uniqueFoods.entrySet());
-	}
-
-	public static double foodDiversity(Set<Map.Entry<FoodInstance, Integer>> foodData) {
-		double diversity = 0;
-
-		for (Map.Entry<FoodInstance, Integer> entry : foodData) {
-			FoodInstance food = entry.getKey();
-			Integer lastEaten = entry.getValue();
-
-			diversity += calculateDiversityContribution(food, lastEaten);
-		}
-
-		return diversity;
-	}
-
-	public static double calculateDiversityContribution(FoodInstance food, int lastEaten) {
-		return calculateTimePenalty(lastEaten) * getComplexity(food);
-	}
-
-	private static double calculateTimePenalty(int lastEaten) {
-		int size = SOLSweetPotatoConfig.size();
-		int startDecay = SOLSweetPotatoConfig.startDecay();
-		int endDecay = SOLSweetPotatoConfig.endDecay();
-		double minContribution = SOLSweetPotatoConfig.minContribution();
-
-		if (startDecay > endDecay || startDecay < 0 || endDecay > size ||
-				startDecay > size || minContribution > 1 || minContribution < 0) {
-			// invalid
-			return 0.0;
-		}
-
-		if (lastEaten <= startDecay) {
-			return 1.0;
-		}
-		else if (lastEaten > endDecay) {
-			return minContribution;
-		}
-
-		double slope = (1.0 - minContribution) / (double) (startDecay - endDecay);
-		return slope * (lastEaten - startDecay) + 1.0;
-	}
-
-	public static double getComplexity(FoodInstance food) {
-		if (ConfigHandler.complexityMap != null && ConfigHandler.complexityMap.containsKey(food)) {
-			return ConfigHandler.complexityMap.get(food);
-		}
-
-		var foodProperties = food.item.getFoodProperties();
-		if (foodProperties != null)
-		{
-			var nutrition = foodProperties.getNutrition();
-			var saturation = nutrition * foodProperties.getSaturationModifier();
-			var average = ((saturation + nutrition) / 2);
-
-			if (average < 5) {
-				return average * SOLSweetPotatoConfig.defaultContribution() / 5f;
-			}
-
-			return SOLSweetPotatoConfig.defaultContribution() * 4 * Math.log10(average - 4) + 1;
-		}
-
-		return SOLSweetPotatoConfig.defaultContribution();
-	}
-
-	public Set<Map.Entry<FoodInstance, Integer>> getData() {
-		return uniqueFoods.entrySet();
-	}
-
-	public int getLastEaten(Item food) {
-		if (!hasEaten(food)) {
-			return -1;
-		}
-
-		return uniqueFoods.get(new FoodInstance(food));
-	}
-
-	@Override
-	public boolean hasEaten(Item food) {
-		if (!food.isEdible()) return false;
-		return uniqueFoods.containsKey(new FoodInstance(food));
-	}
-	
-	public void clearFood() {
-		uniqueFoods.clear();
-	}
-	
-	public Set<FoodInstance> getEatenFoods() {
-		return uniqueFoods.keySet();
-	}
-
-	public int getFoodsEaten() {
-		return foodsEaten;
-	}
-
-	public void resetFoodsEaten() {
-		foodsEaten = 0;
-	}
-	
-	public static class FoodListNotFoundException extends RuntimeException {
-		public FoodListNotFoundException() {
-			super("Player must have food capability attached, but none was found.");
-		}
-	}
+    public void resetFoodsEaten() {
+        foodsEaten = 0;
+    }
 }

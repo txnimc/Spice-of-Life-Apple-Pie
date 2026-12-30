@@ -1,133 +1,85 @@
 package com.tarinoita.solsweetpotato;
 
-import com.tarinoita.solsweetpotato.communication.ConfigMessage;
-import com.tarinoita.solsweetpotato.tracking.FoodInstance;
-import com.tarinoita.solsweetpotato.tracking.benefits.Benefit;
-import com.tarinoita.solsweetpotato.tracking.benefits.BenefitList;
-import com.tarinoita.solsweetpotato.utils.BenefitsParser;
-import com.tarinoita.solsweetpotato.utils.ComplexityParser;
-import net.minecraft.world.entity.player.Player;
-import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.nbt.*;
-import net.minecraftforge.event.entity.player.PlayerEvent;
-import net.minecraftforge.eventbus.api.SubscribeEvent;
-import net.minecraftforge.fml.ModList;
-import net.minecraftforge.fml.common.Mod;
-import net.minecraftforge.event.server.ServerStartingEvent;
-import net.minecraftforge.network.NetworkDirection;
-
+import com.tarinoita.solsweetpotato.communication.Network;
+import com.tarinoita.solsweetpotato.platform.Platform;
+import com.tarinoita.solsweetpotato.tracking.benefits.BenefitsHandler;
+import com.tarinoita.solsweetpotato.util.Toml;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.world.level.storage.LevelResource;
 
-@Mod.EventBusSubscriber(modid = SOLSweetPotato.MOD_ID)
-public class ConfigHandler {
-    public static Map<FoodInstance, Double> complexityMap = new HashMap<>();
-    public static List<Double> thresholds = new ArrayList<>();
-    public static BenefitList benefitsList = new BenefitList(new ArrayList<>());
+/** Finds and reads the server's config file. */
+public final class ConfigHandler {
+    private static final String FILE = SOLSweetPotato.MOD_ID + "-server.toml";
+    /** What the default for the 40 points benefit was: there is no such attribute, so it did nothing. */
+    private static final String BAD_DEFAULT = "attribute,generic.speed,2", GOOD_DEFAULT = "attribute,generic.movement_speed,0.01";
 
-    public final static String COMPLEXITY_MAP_KEY = "complexity_map";
-    public final static String THRESHOLDS_KEY = "thresholds";
-    public final static String BENEFITS_KEY = "benefits_list";
-    public final static String FOOD_KEY = "food";
-    public final static String COMPLEXITY_VALUE_KEY = "complexity";
-    public final static String ENTRY_KEY = "entries";
+    private ConfigHandler() {
+    }
 
-    public static boolean isFirstAid = false;
+    /** Before the world loads, so that players already get the right benefits. */
+    public static void onServerStart(MinecraftServer server) {
+        SOLSweetPotatoConfig.set(read(server));
+    }
 
-    public static CompoundTag serializeComplexityMap() {
-        CompoundTag tag = new CompoundTag();
-        ListTag list = new ListTag();
-        for (Map.Entry<FoodInstance, Double> entry : complexityMap.entrySet()) {
-            CompoundTag entryTag = new CompoundTag();
-            String encoded = entry.getKey().encode();
-            entryTag.put(FOOD_KEY, StringTag.valueOf(encoded));
-            entryTag.put(COMPLEXITY_VALUE_KEY, DoubleTag.valueOf(entry.getValue()));
-            list.add(entryTag);
+    /** With /reload and /solapplepie reload. */
+    public static void reload(MinecraftServer server) {
+        SOLSweetPotatoConfig config = read(server);
+        BenefitsHandler.refreshAll(server.getPlayerList().getPlayers(), () -> SOLSweetPotatoConfig.set(config));
+        server.getPlayerList().getPlayers().forEach(Network::sync);
+    }
+
+    private static SOLSweetPotatoConfig read(MinecraftServer server) {
+        // The world's own file, where Forge put it up to version 2.3; then what a modpack ships for new worlds.
+        Path world = server.getWorldPath(LevelResource.ROOT).resolve("serverconfig").resolve(FILE);
+        Path pack = Platform.get().gameDir().resolve("defaultconfigs").resolve(FILE);
+        Path path = Files.exists(world) ? world : Files.exists(pack) ? pack : Platform.get().configDir().resolve(FILE);
+        List<String> problems = new ArrayList<>();
+        Map<String, Object> file = Map.of();
+        boolean write = !Files.exists(path);
+        if (!write) {
+            try {
+                file = new HashMap<>(Toml.parse(Files.readString(path)));
+                // an option this version added
+                write = path != pack && !SOLSweetPotatoConfig.OPTIONS.complete(file);
+            } catch (IOException | Toml.ParseException e) {
+                problems.add(e.getMessage() + ". Using the defaults until that is fixed");
+            }
         }
-        tag.put(ENTRY_KEY, list);
-        return tag;
-    }
-
-    public static ListTag serializeThresholds() {
-    	ListTag tag = new ListTag();
-
-        for (double t : thresholds) {
-            tag.add(DoubleTag.valueOf(t));
+        fixDefault(file);
+        Map<String, Object> values = SOLSweetPotatoConfig.OPTIONS.read(file, problems);
+        SOLSweetPotatoConfig config = new SOLSweetPotatoConfig(values, problems);
+        if (write) {
+            try {
+                Files.createDirectories(path.getParent());
+                Files.writeString(path, SOLSweetPotatoConfig.OPTIONS.write(values, true));
+            } catch (IOException e) {
+                problems.add("can't write it: " + e);
+            }
         }
-
-        return tag;
+        SOLSweetPotato.LOGGER.info("Config: {}", path.toAbsolutePath().normalize());
+        for (String problem : problems) SOLSweetPotato.LOGGER.warn("{}: {}", FILE, problem);
+        return config;
     }
 
-    public static CompoundTag serializeBenefitsList() {
-        return benefitsList.serializeNBT();
-    }
-
-    public static CompoundTag serializeConfig() {
-        CompoundTag tag = new CompoundTag();
-        tag.put(COMPLEXITY_MAP_KEY, serializeComplexityMap());
-        tag.put(THRESHOLDS_KEY, serializeThresholds());
-        tag.put(BENEFITS_KEY, serializeBenefitsList());
-        return tag;
-    }
-
-    public static void deserializeConfig(CompoundTag tag) {
-        deserializeComplexityMap(tag.getCompound(COMPLEXITY_MAP_KEY));
-        deserializeThresholds(tag.getList(THRESHOLDS_KEY, Tag.TAG_DOUBLE));
-        deserializeBenefitsList(tag.getCompound(BENEFITS_KEY));
-    }
-
-    public static void deserializeBenefitsList(CompoundTag tag) {
-        benefitsList.deserializeNBT(tag);
-    }
-
-    public static void deserializeComplexityMap(CompoundTag tag) {
-    	ListTag list = tag.getList(ENTRY_KEY, Tag.TAG_COMPOUND);
-        Map<FoodInstance, Double> newComplexityMap = new HashMap<>();
-        for (Tag nbt : list) {
-            CompoundTag cnbt = (CompoundTag) nbt;
-            String foodString = cnbt.getString(FOOD_KEY);
-            FoodInstance food = FoodInstance.decode(foodString);
-            double complexity = cnbt.getDouble(COMPLEXITY_VALUE_KEY);
-            newComplexityMap.put(food, complexity);
+    static void fixDefault(Map<String, Object> file) {
+        if (!(file.get("Benefits.benefitsUnparsed") instanceof List<?> benefits)) return;
+        List<Object> fixed = new ArrayList<>();
+        for (Object entry : benefits) {
+            if (entry instanceof String text) {
+                String[] parts = text.split(";");
+                for (int i = 0; i < parts.length; i++) if (parts[i].equals(BAD_DEFAULT)) parts[i] = GOOD_DEFAULT;
+                fixed.add(String.join(";", parts));
+            } else {
+                fixed.add(entry);
+            }
         }
-        complexityMap = newComplexityMap;
-    }
-
-    public static void deserializeThresholds(ListTag tag) {
-        List<Double> newThresholds = new ArrayList<>();
-        tag.stream().map(nbt -> (DoubleTag) nbt).map(DoubleTag::getAsDouble).forEach(newThresholds::add);
-        thresholds = newThresholds;
-    }
-
-    @SubscribeEvent
-    public static void onServerStart(ServerStartingEvent event) {
-        complexityMap = ComplexityParser.parse(SOLSweetPotatoConfig.getComplexityUnparsed());
-        thresholds = SOLSweetPotatoConfig.getThresholds();
-        List<List<Benefit>> benefits = BenefitsParser.parse(SOLSweetPotatoConfig.getBenefitsUnparsed());
-        benefitsList = new BenefitList(benefits);
-
-        isFirstAid = ModList.get().isLoaded("firstaid");
-    }
-
-    @SubscribeEvent
-    public static void onPlayerLogin(PlayerEvent.PlayerLoggedInEvent event) {
-        syncConfig(event.getEntity());
-    }
-
-    public static List<List<Benefit>> getBenefitsList() {
-        return benefitsList.getBenefits();
-    }
-
-    public static void syncConfig(Player player) {
-        if (player.level().isClientSide) return;
-
-        ServerPlayer target = (ServerPlayer) player;
-        SOLSweetPotato.channel.sendTo(
-                new ConfigMessage(),
-                target.connection.connection,
-                NetworkDirection.PLAY_TO_CLIENT
-        );
+        file.put("Benefits.benefitsUnparsed", fixed);
     }
 }

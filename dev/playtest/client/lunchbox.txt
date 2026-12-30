@@ -1,0 +1,175 @@
+# Lunchboxes: filling, eating, what is left, the off hand, the creative tab and recipes (dev/playtest/README.md).
+until chunks
+hud on
+cmd time set 6000
+cmd weather clear
+[>=1.21.11] cmd gamerule advance_time false
+[<1.21.11] cmd gamerule doDaylightCycle false
+[>=1.21.11] cmd gamerule spawn_mobs false
+[<1.21.11] cmd gamerule doMobSpawning false
+[>=1.21.11] cmd gamerule immediate_respawn true
+[<1.21.11] cmd gamerule doImmediateRespawn true
+[>=1.21.11] cmd gamerule show_advancement_messages false
+[<1.21.11] cmd gamerule announceAdvancements false
+java remove_config
+cmd difficulty normal
+cmd gamemode survival @a
+cmd give @a minecraft:stick
+cmd clear @a
+cmd effect give @a minecraft:luck 5
+cmd effect clear @a
+cmd tp @a 0.5 -60 0.5 -90 -10
+cmd solapplepie reload
+cmd solapplepie clear @p
+until still
+slot 1
+until java foods none within 60
+# a bigger one keeps the food
+java craft solapplepie:lunchbox solapplepie:lunchbag
+java craft solapplepie:golden_lunchbox solapplepie:lunchbox
+
+# crouching opens it
+cmd item replace entity @p weapon.mainhand with solapplepie:lunchbox
+cmd item replace entity @p hotbar.1 with minecraft:cooked_beef 5
+cmd item replace entity @p hotbar.2 with minecraft:mushroom_stew
+cmd item replace entity @p hotbar.3 with minecraft:stick 4
+until java has stick 4 within 60
+hold sneak 60
+wait 15
+press use
+until screen FoodContainerScreen within 100
+release sneak
+screen lunchbox FoodContainerScreen
+until java menu_slots 9 within 100
+# 9 slots, 27 of the inventory, then the hotbar at 36
+java click 37 0 QUICK_MOVE
+java click 38 0 QUICK_MOVE
+java click 39 0 QUICK_MOVE
+wait 5
+until java inside cooked_beef*5,mushroom_stew*1 within 100
+until java has stick 4 within 100
+# with the mouse: a stick doesn't go in, one steak comes out and goes back
+java click 39 0 PICKUP
+java click 5 0 PICKUP
+java click 39 0 PICKUP
+java click 0 1 PICKUP
+java click 8 0 PICKUP
+wait 5
+until java inside cooked_beef*2,mushroom_stew*1,cooked_beef*3 within 100
+java mouse 0 -20
+wait 3
+shot lunchbox_menu
+# the box stays where it is
+java click 36 0 PICKUP
+java click 36 1 THROW
+java click 36 0 QUICK_MOVE
+java click 0 0 SWAP
+java click 37 0 SWAP
+java click 37 40 SWAP
+wait 5
+until java held solapplepie:lunchbox within 100
+until java offhand air within 100
+java close_menu
+until screen none within 100
+until java inside cooked_beef*2,mushroom_stew*1,cooked_beef*3 within 100
+until java tooltip /Lunchbox.*Steak.*Mushroom Stew/ within 100
+
+# eating takes the best one: steak, then the stew, whose bowl comes back
+cmd effect give @p minecraft:hunger 60 200
+until java hungrier_than 12 within 1000
+cmd effect clear @a
+until java best cooked_beef within 100
+wait 20
+# with AppleSkin: what the steak would fill up
+shot appleskin
+hold use 60
+until java foods cooked_beef:0 within 100
+release use
+wait 5
+until java inside cooked_beef*1,mushroom_stew*1,cooked_beef*3 within 100
+until java held solapplepie:lunchbox within 100
+until java best mushroom_stew within 100
+hold use 60
+until java foods cooked_beef:1,mushroom_stew:0 within 100
+release use
+wait 5
+until java inside cooked_beef*1,cooked_beef*3 within 100
+until java has bowl 1 within 100
+until java held solapplepie:lunchbox within 100
+
+# full: nothing happens
+cmd effect give @p minecraft:saturation 1 50
+wait 5
+hold use 10
+wait 5
+until java using false within 100
+release use
+
+# from the off hand
+cmd item replace entity @p weapon.offhand with solapplepie:lunchbag
+cmd item replace entity @p weapon.mainhand with minecraft:stick
+until java held stick within 60
+hold sneak 60
+wait 15
+press use
+until screen FoodContainerScreen within 100
+release sneak
+until java menu_slots 5 within 100
+cmd item replace entity @p hotbar.1 with minecraft:apple 2
+wait 5
+# 5 slots: the hotbar starts at 32
+java click 33 0 QUICK_MOVE
+java click 33 40 SWAP
+wait 5
+until java offhand solapplepie:lunchbag within 100
+shot lunchbag_menu
+java close_menu
+until screen none within 100
+wait 3
+until java inside_offhand apple*2 within 100
+
+# an empty one gets out of the way of the other hand
+cmd item replace entity @p weapon.mainhand with solapplepie:lunchbox
+cmd item replace entity @p weapon.offhand with minecraft:shield
+until java offhand shield within 60
+wait 5
+hold use 15
+wait 5
+until java using true within 100
+release use
+wait 5
+
+# a lunchbox from version 2.3
+java old_lunchbox
+
+# the golden one, creative, and the tab
+cmd item replace entity @p weapon.offhand with minecraft:air
+cmd item replace entity @p weapon.mainhand with solapplepie:golden_lunchbox
+until java held solapplepie:golden_lunchbox within 60
+java fill bread,apple*3,carrot*64,cookie*9,melon_slice,honey_bottle*4,golden_apple,cooked_chicken*12
+wait 5
+until java inside bread*1,apple*3,carrot*64,cookie*9,melon_slice*1,honey_bottle*4,golden_apple*1,cooked_chicken*12 within 100
+until java tooltip /Golden Lunchbox.*more/ within 100
+hold sneak 60
+wait 15
+press use
+until screen FoodContainerScreen within 100
+release sneak
+until java menu_slots 14 within 100
+java mouse 100 100
+wait 3
+shot golden_menu
+java close_menu
+until screen none within 100
+cmd gamemode creative @a
+wait 5
+press inventory
+until screen CreativeModeInventoryScreen within 100
+wait 5
+java in_food_tab solapplepie:food_book,solapplepie:lunchbag,solapplepie:lunchbox,solapplepie:golden_lunchbox
+java close_menu
+until screen none within 100
+cmd gamemode survival @a
+cmd give @a minecraft:stick
+cmd clear @a
+cmd solapplepie clear @p

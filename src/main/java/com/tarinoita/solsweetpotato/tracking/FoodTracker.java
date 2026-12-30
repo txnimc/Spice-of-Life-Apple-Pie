@@ -1,79 +1,79 @@
 package com.tarinoita.solsweetpotato.tracking;
 
-import com.tarinoita.solsweetpotato.SOLSweetPotato;
+import com.tarinoita.solsweetpotato.SOLSweetPotatoConfig;
+import com.tarinoita.solsweetpotato.communication.Network;
 import com.tarinoita.solsweetpotato.item.foodcontainer.FoodContainerItem;
+import com.tarinoita.solsweetpotato.platform.Platform;
 import com.tarinoita.solsweetpotato.tracking.benefits.BenefitsHandler;
-import net.minecraft.resources.ResourceLocation;
-import net.minecraft.world.InteractionHand;
+import com.tarinoita.solsweetpotato.util.Edible;
+import com.tarinoita.solsweetpotato.util.Game;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.resources.Identifier;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
-import net.minecraft.world.level.block.Block;
-import net.minecraft.world.level.block.Blocks;
-import net.minecraft.world.level.block.state.BlockState;
-import net.minecraftforge.event.ForgeEventFactory;
-import net.minecraftforge.event.entity.living.LivingEntityUseItemEvent;
-import net.minecraftforge.event.entity.player.PlayerInteractEvent;
-import net.minecraftforge.eventbus.api.EventPriority;
-import net.minecraftforge.eventbus.api.SubscribeEvent;
-import net.minecraftforge.fml.ModList;
-import net.minecraftforge.fml.common.Mod;
-import net.minecraftforge.registries.ForgeRegistries;
 
-
-@Mod.EventBusSubscriber(modid = SOLSweetPotato.MOD_ID)
+/** What happens to a player that matters for their food list. */
 public final class FoodTracker {
+    private FoodTracker() {
+    }
 
-	@SubscribeEvent
-	public static void onFoodEaten(LivingEntityUseItemEvent.Finish event) {
-		if (!BenefitsHandler.checkEvent(event)) {
-			return;
-		}
+    /** Whether what the player does counts in their game mode. */
+    public static boolean counts(ServerPlayer player) {
+        return !SOLSweetPotatoConfig.limitProgressionToSurvival() || Game.inSurvival(player);
+    }
 
-		Player player = (Player) event.getEntity();
+    /** @param stack as it was before the player finished it */
+    public static void onFoodEaten(ServerPlayer player, ItemStack stack) {
+        // a lunchbox reports the food it had in it
+        if (stack.getItem() instanceof FoodContainerItem || !counts(player)) return;
+        if (stack.getItem() != Items.CAKE && Edible.of(stack, player) == null) return;
+        updateFoodList(FoodInstance.of(stack, player), player);
+    }
 
-		Item usedItem = event.getItem().getItem();
-		if (!usedItem.isEdible() && usedItem != Items.CAKE) return;
-		if (usedItem instanceof FoodContainerItem) return;
+    /** Only when a slice was really eaten. With Farmer's Delight it counts as its cake slice. */
+    public static void onCakeEaten(ServerPlayer player) {
+        Item slice = Platform.get().isModLoaded("farmersdelight")
+            ? BuiltInRegistries.ITEM.getOptional(Identifier.tryParse("farmersdelight:cake_slice")).orElse(Items.CAKE) : Items.CAKE;
+        Platform.get().finishedEating(player, new ItemStack(slice), ItemStack.EMPTY);
+    }
 
-		updateFoodList(usedItem, player);
-	}
+    public static void updateFoodList(Item food, Player player) {
+        updateFoodList(new FoodInstance(food), player);
+    }
 
-	@SubscribeEvent(priority = EventPriority.LOWEST)
-	public static void onCakeBlockEaten(PlayerInteractEvent.RightClickBlock event) {
-		// Canceled means some other mod already resolved this event,
-		// e.g. Farmer's Delight cut off a slice with a knife.
-		if (event.isCanceled()) return;
+    public static void updateFoodList(FoodInstance food, Player player) {
+        FoodList foods = FoodList.get(player);
+        foods.addFood(food);
+        BenefitsHandler.updateBenefits(player, foods.foodDiversity());
+        Network.syncFoodList(player);
+    }
 
-		BlockState state = event.getLevel().getBlockState(event.getPos());
-		Block clickedBlock = state.getBlock();
-		Player player = (Player)event.getEntity();
+    public static void onLoaded(ServerPlayer player, CompoundTag saved) {
+        FoodList.get(player).deserializeNBT(saved);
+        Game.removeLeftovers(player);
+        BenefitsHandler.restore(player);
+    }
 
-		Item eatenItem = Items.CAKE;
-		// If Farmer's Delight is installed, replace "cake" with FD's "cake slice"
-		if (ModList.get().isLoaded("farmersdelight")) {
-			eatenItem = ForgeRegistries.ITEMS.getValue(new ResourceLocation("farmersdelight:cake_slice"));
-		}
-		ItemStack eatenItemStack = new ItemStack(eatenItem);
+    /** @param alive back from the End rather than from death */
+    public static void onRespawn(ServerPlayer player, ServerPlayer old, boolean alive) {
+        if (alive || !SOLSweetPotatoConfig.shouldResetOnDeath()) FoodList.get(player).deserializeNBT(FoodList.get(old).serializeNBT());
+        BenefitsHandler.restore(player);
+        // it was filled up before the benefits were there
+        if (!alive) player.setHealth(player.getMaxHealth());
+    }
 
-		if (clickedBlock == Blocks.CAKE && player.canEat(false) &&
-				event.getHand() == InteractionHand.MAIN_HAND && !event.getLevel().isClientSide) {
-			// Fire an event instead of directly updating the food list, so that
-			// SoL: Carrot Edition registers the eaten food too.
-			ForgeEventFactory.onItemUseFinish(player, eatenItemStack, 0, ItemStack.EMPTY);
-		}
-	}
-
-	public static void updateFoodList(Item food, Player player) {
-		FoodList foodList = FoodList.get(player);
-		foodList.addFood(food);
-
-		double diversity = foodList.foodDiversity();
-		BenefitsHandler.updateBenefits(player, diversity);
-
-		CapabilityHandler.syncFoodList(player);
-	}
-
-	private FoodTracker() {}
+    public static void onTick(ServerPlayer player) {
+        FoodList foods = FoodList.get(player);
+        if (!foods.started) {
+            // a player who is new to this world has nothing to load
+            foods.started = true;
+            BenefitsHandler.restore(player);
+        }
+        Network.sendUnsent(player, foods);
+        BenefitsHandler.tick(player);
+    }
 }

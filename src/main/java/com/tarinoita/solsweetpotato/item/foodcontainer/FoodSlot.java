@@ -1,26 +1,24 @@
 package com.tarinoita.solsweetpotato.item.foodcontainer;
 
+import net.minecraft.world.Container;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.ItemStack;
-import net.minecraftforge.items.IItemHandler;
-import net.minecraftforge.items.SlotItemHandler;
 
-import javax.annotation.Nonnull;
+public final class FoodSlot extends Slot {
+    private final Player player;
 
-public class FoodSlot extends SlotItemHandler {
-    public FoodSlot(IItemHandler itemHandler, int index, int xPosition, int yPosition) {
-        super(itemHandler, index, xPosition, yPosition);
+    public FoodSlot(Container container, int index, int x, int y, Player player) {
+        //? if >=26.4 {
+        super(container, index, x, y, Slot.Section.CONTAINER);
+        //?} else {
+        /*super(container, index, x, y);
+        *///?}
+        this.player = player;
     }
 
     @Override
-    public boolean mayPlace(@Nonnull ItemStack stack)
-    {
-        if (!canHold(stack)) {
-            return false;
-        }
-        return super.mayPlace(stack);
-    }
-    
-    public static boolean canHold(@Nonnull ItemStack stack) {
-    	return stack.isEdible();
+    public boolean mayPlace(ItemStack stack) {
+        return FoodContainerItem.canHold(stack, player);
     }
 }

@@ -1,64 +1,33 @@
 package com.tarinoita.solsweetpotato.utils;
 
-import com.tarinoita.solsweetpotato.SOLSweetPotato;
-import com.tarinoita.solsweetpotato.tracking.FoodInstance;
-import net.minecraft.resources.ResourceLocation;
-import net.minecraft.ResourceLocationException;
-import net.minecraft.world.item.Item;
-import net.minecraftforge.registries.ForgeRegistries;
-
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.resources.Identifier;
+import net.minecraft.world.item.Item;
 
-public class ComplexityParser {
-    public static Map<FoodInstance, Double> parse(List<String> unparsed) {
-        Map<FoodInstance, Double> complexityMap = new HashMap<>();
+public final class ComplexityParser {
+    private ComplexityParser() {
+    }
 
-        for (String complexityString : unparsed) {
-            String[] s = complexityString.split(",", 0);
-            if (s.length != 2) {
-                SOLSweetPotato.LOGGER.warn("Invalid complexity specification: " + complexityString);
+    /** Foods of mods that aren't installed are left out without a word: the default config has some. */
+    public static Map<Item, Double> parse(List<String> unparsed, List<String> problems) {
+        Map<Item, Double> complexity = new HashMap<>();
+        for (String text : unparsed) {
+            String[] args = text.split(",");
+            Identifier id = Identifier.tryParse(args[0].trim());
+            if (args.length != 2 || id == null) {
+                problems.add("Invalid complexity specification: " + text);
                 continue;
             }
-
-            String foodString = s[0];
-            double complexity = 1.0;
             try {
-                complexity = Double.parseDouble(s[1]);
+                double value = Double.parseDouble(args[1].trim());
+                BuiltInRegistries.ITEM.getOptional(id).ifPresent(item -> complexity.put(item, value));
+            } catch (NumberFormatException e) {
+                problems.add("Second argument in complexity specification needs to be a number: " + text);
             }
-            catch (NumberFormatException e) {
-                SOLSweetPotato.LOGGER.warn("Second argument in complexity specification needs to be a number: " + complexityString);
-                continue;
-            }
-
-            Item item;
-            try {
-                item = ForgeRegistries.ITEMS.getValue(new ResourceLocation(foodString));
-            }
-            catch (ResourceLocationException e) {
-                SOLSweetPotato.LOGGER.warn("Invalid item name: " + foodString);
-                continue;
-            }
-            if (item == null) {
-                SOLSweetPotato.LOGGER.warn("Invalid item name: " + foodString);
-                continue;
-            }
-
-            if (!item.isEdible()) {
-                SOLSweetPotato.LOGGER.warn("Item is not food: " + foodString);
-                continue;
-            }
-
-            FoodInstance food = new FoodInstance(item);
-
-            if (food.encode() == null) {
-                SOLSweetPotato.LOGGER.warn("Item does not exist: " + foodString);
-                continue;
-            }
-
-            complexityMap.put(food, complexity);
         }
-        return complexityMap;
+        return complexity;
     }
 }

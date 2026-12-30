@@ -1,163 +1,194 @@
 package com.tarinoita.solsweetpotato.item.foodcontainer;
 
+import com.tarinoita.solsweetpotato.SOLSweetPotatoConfig;
 import com.tarinoita.solsweetpotato.integration.Origins;
+import com.tarinoita.solsweetpotato.platform.Platform;
+import com.tarinoita.solsweetpotato.tracking.FoodInstance;
 import com.tarinoita.solsweetpotato.tracking.FoodList;
+import com.tarinoita.solsweetpotato.util.Edible;
+import com.tarinoita.solsweetpotato.util.Game;
+import net.minecraft.core.NonNullList;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.InteractionResult;
+import net.minecraft.world.SimpleMenuProvider;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.player.Player;
-import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.nbt.CompoundTag;
-import net.minecraft.world.InteractionHand;
 import net.minecraft.world.food.FoodProperties;
-import net.minecraft.world.InteractionResultHolder;
-import net.minecraft.world.item.*;
+import net.minecraft.world.inventory.MenuType;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
-import net.minecraftforge.common.capabilities.ForgeCapabilities;
-import net.minecraftforge.common.capabilities.ICapabilityProvider;
-import net.minecraftforge.event.ForgeEventFactory;
-import net.minecraftforge.fml.ModList;
-import net.minecraftforge.network.NetworkHooks;
-import net.minecraftforge.items.ItemStackHandler;
+import org.jetbrains.annotations.Nullable;
+//? if >=1.21 {
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.world.item.component.ItemContainerContents;
+//?} else {
+/*import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.resources.Identifier;
+import net.minecraft.world.ContainerHelper;
+*///?}
+//? if <1.21.2 {
+/*import net.minecraft.world.InteractionResultHolder;
+*///?}
 
-import javax.annotation.Nullable;
+/** A lunchbag or lunchbox: eating from it takes the food inside that is best for the diversity. Crouching opens it. */
+public final class FoodContainerItem extends Item {
+    private static final String ITEMS_KEY = "Items";
 
-public class FoodContainerItem extends Item {
-    private String displayName;
-    private int nslots;
+    public final int slots;
+    /** Set when the menus are registered. */
+    public MenuType<FoodContainer> menu;
 
-    public FoodContainerItem(int nslots, String displayName) {
-        super(new Properties().stacksTo(1).setNoRepair());
-
-        this.displayName = displayName;
-        this.nslots = nslots;
+    public FoodContainerItem(Properties properties, int slots) {
+        // food without any value: that is what makes it something to eat for the game and for other mods
+        super(properties.stacksTo(1).food(new FoodProperties.Builder().build()));
+        this.slots = slots;
     }
 
-    @Override
-    public boolean isEdible() {
-        return true;
+    // --- what is inside ---
+
+    /** Copies: {@link #setContents} puts changes back. */
+    public NonNullList<ItemStack> getContents(ItemStack box) {
+        NonNullList<ItemStack> contents = NonNullList.withSize(slots, ItemStack.EMPTY);
+        //? if >=1.21 {
+        box.getOrDefault(DataComponents.CONTAINER, ItemContainerContents.EMPTY).copyInto(contents);
+        //?} else {
+        /*if (box.getTag() != null) ContainerHelper.loadAllItems(box.getTag(), contents);
+        *///?}
+        return contents;
     }
 
-    @Override
-    public FoodProperties getFoodProperties() {
-        return new FoodProperties.Builder().build();
+    public static void setContents(ItemStack box, NonNullList<ItemStack> contents) {
+        boolean empty = contents.stream().allMatch(ItemStack::isEmpty);
+        //? if >=1.21 {
+        if (empty) box.remove(DataComponents.CONTAINER);
+        else box.set(DataComponents.CONTAINER, ItemContainerContents.fromItems(contents));
+        //?} else {
+        /*if (empty) box.removeTagKey(ITEMS_KEY);
+        else ContainerHelper.saveAllItems(box.getOrCreateTag(), contents);
+        *///?}
     }
 
-    @Override
-    public InteractionResultHolder<ItemStack> use(Level world, Player player, InteractionHand hand) {
-        if (!world.isClientSide && player.isCrouching()) {
-            NetworkHooks.openScreen((ServerPlayer) player, new FoodContainerProvider(displayName), player.blockPosition());
-        }
-
-        if (!player.isCrouching()) {
-            return processRightClick(world, player, hand);
-        }
-        return InteractionResultHolder.pass(player.getItemInHand(hand));
+    /** For recipes that make a bigger one out of it. */
+    public static void copyContents(ItemStack from, ItemStack to) {
+        if (!(from.getItem() instanceof FoodContainerItem old) || !(to.getItem() instanceof FoodContainerItem box)) return;
+        NonNullList<ItemStack> contents = NonNullList.withSize(Math.max(old.slots, box.slots), ItemStack.EMPTY);
+        NonNullList<ItemStack> before = old.getContents(from);
+        for (int i = 0; i < before.size(); i++) contents.set(i, before.get(i));
+        setContents(to, contents);
     }
 
-    private InteractionResultHolder<ItemStack> processRightClick(Level world, Player player, InteractionHand hand) {
-        ItemStack stack = player.getItemInHand(hand);
-        if (isInventoryEmpty(stack) ||
-                (ModList.get().isLoaded("origins") && Origins.hasRestrictedDiet(player))) {
-            return InteractionResultHolder.pass(stack);
+    //? if forge {
+    /*// Up to 2.3 the food was in a Forge capability, which only the server knew: puts it where it is now. The old place
+    // is emptied, or the food would come back each time the box is loaded.
+    public static CompoundTag migrate(CompoundTag stack) {
+        CompoundTag capabilities = stack.getCompound("ForgeCaps");
+        if (!(capabilities.getCompound("Parent").get(ITEMS_KEY) instanceof net.minecraft.nbt.ListTag items)) return stack;
+        Identifier id = Identifier.tryParse(stack.getString("id"));
+        if (id == null || !(BuiltInRegistries.ITEM.get(id) instanceof FoodContainerItem)) return stack;
+        CompoundTag migrated = stack.copy();
+        migrated.getCompound("ForgeCaps").remove("Parent");
+        if (migrated.getCompound("ForgeCaps").isEmpty()) migrated.remove("ForgeCaps");
+        CompoundTag tag = migrated.getCompound("tag");
+        if (!items.isEmpty() && !tag.contains(ITEMS_KEY)) {
+            tag.put(ITEMS_KEY, items.copy());
+            migrated.put("tag", tag);
         }
+        return migrated;
+    }
+    *///?}
 
-        if (player.canEat(false)) {
-            player.startUsingItem(hand);
-            return InteractionResultHolder.consume(stack);
-        }
-        return InteractionResultHolder.fail(stack);
+    public static boolean canHold(ItemStack stack, Player player) {
+        return !stack.isEmpty() && !(stack.getItem() instanceof FoodContainerItem) && Edible.of(stack, player) != null
+            && SOLSweetPotatoConfig.isAllowedInLunchbox(stack.getItem());
     }
 
-    private static boolean isInventoryEmpty(ItemStack container) {
-        ItemStackHandler handler = getInventory(container);
-        if (handler == null) {
-            return true;
-        }
-
-        for (int i = 0; i < handler.getSlots(); i++) {
-            ItemStack stack = handler.getStackInSlot(i);
-            if (!stack.isEmpty() && stack.isEdible()) {
-                return false;
+    /** -1 when there is nothing for this player. */
+    public static int getBestFoodSlot(NonNullList<ItemStack> contents, Player player) {
+        FoodList foods = FoodList.get(player);
+        double best = -Double.MAX_VALUE;
+        int slot = -1;
+        for (int i = 0; i < contents.size(); i++) {
+            ItemStack food = contents.get(i);
+            if (food.isEmpty() || Edible.of(food, player) == null || Origins.prevents(player, food)) continue;
+            double change = foods.simulateFoodAdd(FoodInstance.of(food, player));
+            if (change > best) {
+                best = change;
+                slot = i;
             }
         }
-        return true;
+        return slot;
     }
 
-    @Nullable
-    @Override
-    public ICapabilityProvider initCapabilities(ItemStack stack, @Nullable CompoundTag nbt) {
-        return new FoodContainerCapabilityProvider(stack, nslots);
+    /** What the player would eat now; empty when there is nothing. */
+    public ItemStack getBestFood(ItemStack box, Player player) {
+        NonNullList<ItemStack> contents = getContents(box);
+        int slot = getBestFoodSlot(contents, player);
+        return slot < 0 ? ItemStack.EMPTY : contents.get(slot);
     }
 
-    @Nullable
-    public static ItemStackHandler getInventory(ItemStack bag) {
-        if (bag.getCapability(ForgeCapabilities.ITEM_HANDLER).isPresent())
-            return (ItemStackHandler) bag.getCapability(ForgeCapabilities.ITEM_HANDLER).resolve().get();
-        return null;
-    }
+    // --- using it ---
 
     @Override
-    public ItemStack finishUsingItem(ItemStack stack, Level world, LivingEntity entity) {
-        if (!(entity instanceof Player)) {
-            return stack;
-        }
+    //? if >=1.21.2 {
+    public InteractionResult use(Level level, Player player, InteractionHand hand) {
+        return tryUse(level, player, hand);
+    }
+    //?} else {
+    /*public InteractionResultHolder<ItemStack> use(Level level, Player player, InteractionHand hand) {
+        return new InteractionResultHolder<>(tryUse(level, player, hand), player.getItemInHand(hand));
+    }
+    *///?}
 
-        Player player = (Player) entity;
-        ItemStackHandler handler = getInventory(stack);
-        if (handler == null) {
-            return stack;
-        }
-
-        int bestFoodSlot = getBestFoodSlot(handler, player);
-        if (bestFoodSlot < 0) {
-            return stack;
-        }
-
-        ItemStack bestFood = handler.getStackInSlot(bestFoodSlot);
-        ItemStack foodCopy = bestFood.copy();
-        if (bestFood.isEdible() && !bestFood.isEmpty()) {
-            ItemStack result = bestFood.finishUsingItem(world, entity);
-            // put bowls/bottles etc. into player inventory
-            if (!result.isEdible()) {
-                handler.setStackInSlot(bestFoodSlot, ItemStack.EMPTY);
-                Player playerEntity = (Player) entity;
-
-                if (!playerEntity.getInventory().add(result)) {
-                    playerEntity.drop(result, false);
-                }
+    private InteractionResult tryUse(Level level, Player player, InteractionHand hand) {
+        ItemStack box = player.getItemInHand(hand);
+        if (player.isCrouching()) {
+            if (!level.isClientSide()) {
+                player.openMenu(new SimpleMenuProvider((id, inventory, opener) -> new FoodContainer(this, id, inventory, box, hand), box.getHoverName()));
             }
-
-            if (!world.isClientSide) {
-                // Fire an event instead of directly updating the food list, so that
-                // SoL: Carrot Edition registers the eaten food too.
-                ForgeEventFactory.onItemUseFinish(player, foodCopy, 0, result);
-            }
+            return InteractionResult.SUCCESS;
         }
-
-        return stack;
+        if (getBestFood(box, player).isEmpty()) return InteractionResult.PASS;
+        if (!player.canEat(false)) return InteractionResult.FAIL;
+        player.startUsingItem(hand);
+        return InteractionResult.CONSUME;
     }
 
     @Override
-    public int getUseDuration(ItemStack stack){
-        return 32;
-    }
+    public ItemStack finishUsingItem(ItemStack box, Level level, LivingEntity entity) {
+        if (!(entity instanceof Player player)) return box;
+        NonNullList<ItemStack> contents = getContents(box);
+        int slot = getBestFoodSlot(contents, player);
+        if (slot < 0) return box;
+        InteractionHand hand = player.getUsedItemHand();
+        ItemStack stack = contents.get(slot);
+        ItemStack food = stack.copyWithCount(1);
+        ItemStack before = food.copy();
+        ItemStack left = food.finishUsingItem(level, player);
+        // Some foods look for themselves in the player's hand, and take or replace what is there: our box.
+        if (box.isEmpty()) box.setCount(1);
+        if (player.getItemInHand(hand) != box) {
+            ItemStack other = player.getItemInHand(hand);
+            player.setItemInHand(hand, box);
+            if (!level.isClientSide()) Game.give(player, other);
+        }
+        if (!(player instanceof ServerPlayer eater)) return box;
 
-    public static int getBestFoodSlot(ItemStackHandler handler, Player player) {
-        FoodList foodList = FoodList.get(player);
-
-        double maxDiversity = -Double.MAX_VALUE;
-        int bestFoodSlot = -1;
-        for (int i = 0; i < handler.getSlots(); i++) {
-            ItemStack food = handler.getStackInSlot(i);
-
-            if (!food.isEdible() || food.isEmpty())
-                continue;
-            double diversityChange = foodList.simulateFoodAdd(food.getItem());
-            if (diversityChange > maxDiversity) {
-                maxDiversity = diversityChange;
-                bestFoodSlot = i;
+        left = Platform.get().finishedEating(eater, before, left);
+        if (left.isEmpty()) {
+            stack.shrink(1);
+        } else if (!ItemStack.matches(left, before)) {
+            if (stack.getCount() == 1 && left.getItem() == before.getItem()) {
+                // it can be eaten from again
+                contents.set(slot, left);
+            } else {
+                stack.shrink(1);
+                Game.give(player, left);
             }
         }
-
-        return bestFoodSlot;
+        setContents(box, contents);
+        return box;
     }
 }

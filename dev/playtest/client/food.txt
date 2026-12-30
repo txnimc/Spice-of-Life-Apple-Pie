@@ -1,0 +1,133 @@
+# Eating with the real key, benefits, cake, death and saves (dev/playtest/README.md).
+until chunks
+hud on
+cmd time set 6000
+cmd weather clear
+[>=1.21.11] cmd gamerule advance_time false
+[<1.21.11] cmd gamerule doDaylightCycle false
+[>=1.21.11] cmd gamerule spawn_mobs false
+[<1.21.11] cmd gamerule doMobSpawning false
+[>=1.21.11] cmd gamerule immediate_respawn true
+[<1.21.11] cmd gamerule doImmediateRespawn true
+[>=1.21.11] cmd gamerule show_advancement_messages false
+[<1.21.11] cmd gamerule announceAdvancements false
+java remove_config
+cmd difficulty normal
+cmd gamemode survival @a
+cmd give @a minecraft:stick
+cmd clear @a
+cmd effect give @a minecraft:luck 5
+cmd effect clear @a
+cmd tp @a 0.5 -60 0.5 -90 -10
+cmd solapplepie reload
+cmd solapplepie clear @p
+until still
+slot 1
+until java foods none within 60
+until java max_health 20 within 100
+until java config thresholds 17 within 100
+until java config benefits 17 within 100
+
+# what foods are worth, as in version 2.3
+java complexity bread 0.8
+java complexity apple 0.52
+java complexity cooked_beef 2
+java complexity pumpkin_pie 1.32
+
+# eating with the real key
+cmd effect give @p minecraft:hunger 60 200
+until java hungrier_than 12 within 1000
+cmd effect clear @a
+cmd item replace entity @p weapon.mainhand with minecraft:bread 3
+until java held bread within 60
+until java tooltip /Food Diversity: 0[.,]80/ within 100
+hold use 60
+until java foods bread:0 within 100
+release use
+wait 5
+until java foods bread:0 within 100
+until java diversity 0.8 within 100
+until java has bread 2 within 100
+until java tooltip /Diversity Contribution: 0[.,]80 \| Last eaten: 0 meals ago/ within 100
+
+# milk is no food
+cmd item replace entity @p weapon.mainhand with minecraft:milk_bucket
+until java held milk_bucket within 60
+hold use 60
+until java held bucket within 100
+release use
+wait 5
+until java foods bread:0 within 100
+
+# a slice of cake counts once; a full player gets none
+cmd item replace entity @p weapon.mainhand with minecraft:air
+cmd setblock 2 -60 0 minecraft:cake
+cmd effect give @p minecraft:hunger 60 200
+until java hungrier_than 12 within 1000
+cmd effect clear @a
+look -90 40
+wait 5
+press use
+until java foods bread:1,cake:0 within 100
+until java foods bread:1,cake:0 within 100
+check cake_eaten execute if block 2 -60 0 minecraft:cake[bites=1]
+cmd effect give @p minecraft:saturation 1 50
+wait 5
+press use
+wait 10
+until java foods bread:1,cake:0 within 100
+cmd setblock 2 -60 0 minecraft:air
+look -90 -10
+
+# the first threshold: Speed I, without an attribute
+java eat cooked_beef
+wait 15
+check speed execute if entity @p[nbt={foodLevel:20}]
+[>=1.21] expect speed_effect /speed/ data get entity @p active_effects
+[<1.21] expect speed_effect /Id: 1/ data get entity @p ActiveEffects
+expect command_diversity /Food Diversity: \d+[.,]\d\d/ solapplepie diversity @p
+
+# many foods: a heart half at each threshold from 5 on, one modifier, and nothing adds up
+java eat_many 25
+wait 5
+until java health_benefits within 100
+until java modifiers 1 within 100
+java eat_many 25
+java reload_player
+java reload_player
+wait 5
+until java health_benefits within 100
+until java modifiers 1 within 100
+cmd effect give @p minecraft:instant_health 1 5
+wait 5
+shot hearts
+
+# back from the End, and from death with full health
+java from_the_end
+until chunks
+wait 10
+until java health_benefits within 100
+until java modifiers 1 within 100
+cmd kill @p
+wait 40
+until chunks
+until java health_benefits within 100
+until java modifiers 1 within 100
+cmd gamemode survival @a
+expect speed_after_death /speed|Id: 1/ data get entity @p
+
+# what version 2.3 saved on Forge
+java load_old_save
+wait 5
+until java foods cooked_beef:1,bread:0 within 100
+until java modifiers 0 within 100
+
+# clearing takes the benefits away again
+java eat_many 25
+wait 5
+until java health_benefits within 100
+cmd solapplepie sync @p
+cmd solapplepie clear @p
+wait 5
+until java foods none within 100
+until java max_health 20 within 100

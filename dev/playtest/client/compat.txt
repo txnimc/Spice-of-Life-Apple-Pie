@@ -1,0 +1,97 @@
+# The mods from the bug reports, Forge 1.20.1: Origins, Some Assembly Required, Hardcore Revival (dev/playtest/README.md).
+# They aren't in deps.dev_mods. For this run add there: maven.modrinth: with origins-forge:vynFXywM, caelus:mRry0DgY,
+# some-assembly-required:36OEHU7f, farmers-delight:SiIpcZzM, hardcore-revival:7WqVfW0w, balm:dDN38ae7.
+until chunks
+wait 40
+cmd origin set @p origins:origin origins:human
+wait 10
+close
+until screen none within 100
+hud on
+cmd time set 6000
+cmd weather clear
+[>=1.21.11] cmd gamerule advance_time false
+[<1.21.11] cmd gamerule doDaylightCycle false
+[>=1.21.11] cmd gamerule spawn_mobs false
+[<1.21.11] cmd gamerule doMobSpawning false
+[>=1.21.11] cmd gamerule immediate_respawn true
+[<1.21.11] cmd gamerule doImmediateRespawn true
+[>=1.21.11] cmd gamerule show_advancement_messages false
+[<1.21.11] cmd gamerule announceAdvancements false
+java remove_config
+cmd difficulty normal
+cmd gamemode survival @a
+cmd give @a minecraft:stick
+cmd clear @a
+cmd effect give @a minecraft:luck 5
+cmd effect clear @a
+cmd tp @a 0.5 -60 0.5 -90 -10
+cmd solapplepie reload
+cmd solapplepie clear @p
+until still
+slot 1
+until java foods none within 60
+
+java mod_present origins
+java mod_present some_assembly_required
+java mod_present hardcorerevival
+
+# eating from a lunchbox crashed with Origins
+cmd item replace entity @p weapon.mainhand with solapplepie:lunchbox
+until java held solapplepie:lunchbox within 60
+java fill cooked_beef*2,bread
+cmd effect give @p minecraft:hunger 60 200
+until java hungrier_than 12 within 1000
+cmd effect clear @a
+wait 5
+hold use 60
+until java foods cooked_beef:0 within 100
+release use
+wait 5
+until java inside cooked_beef*1,bread*1 within 100
+
+# a vegetarian gets the bread, though the steak is worth more
+cmd origin set @p origins:origin origins:avian
+wait 10
+until java best bread within 100
+hold use 60
+until java foods cooked_beef:1,bread:0 within 100
+release use
+wait 5
+until java inside cooked_beef*1 within 100
+cmd origin set @p origins:origin origins:human
+wait 10
+
+# two sandwiches with other fillings are two foods
+cmd solapplepie clear @p
+cmd effect give @p minecraft:hunger 60 200
+until java hungrier_than 12 within 400
+cmd effect clear @a
+wait 5
+java sandwich bread,cooked_beef,bread
+wait 5
+hold use 80
+until java foods_match /.*beef.*:0/ within 120
+release use
+cmd effect give @p minecraft:hunger 60 200
+until java hungrier_than 12 within 400
+cmd effect clear @a
+wait 5
+java sandwich bread,apple,bread
+wait 5
+hold use 80
+until java foods_match /.*beef.*:1,.*apple.*:0/ within 120
+release use
+until java foods_match /.*beef.*:1,.*apple.*:0/ within 100
+shot sandwich
+
+# knocked out by Hardcore Revival: loading the player again doesn't heal
+java eat_many 25
+wait 5
+cmd damage @p 1000 minecraft:generic
+wait 10
+until java knocked_out within 100
+java reload_player
+wait 5
+until java knocked_out within 100
+shot knocked_out

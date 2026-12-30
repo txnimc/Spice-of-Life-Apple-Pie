@@ -1,0 +1,15 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "misc",
+  "pattern": [
+    " A ",
+    "A A",
+    "AAA"
+  ],
+  "key": {
+    "A": "minecraft:paper"
+  },
+  "result": {
+    "id": "solapplepie:lunchbag"
+  }
+}

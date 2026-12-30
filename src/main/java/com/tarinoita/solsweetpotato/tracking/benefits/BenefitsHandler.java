@@ -1,158 +1,117 @@
 package com.tarinoita.solsweetpotato.tracking.benefits;
 
-import com.tarinoita.solsweetpotato.ConfigHandler;
-import com.tarinoita.solsweetpotato.SOLSweetPotato;
 import com.tarinoita.solsweetpotato.SOLSweetPotatoConfig;
-import com.tarinoita.solsweetpotato.tracking.CapabilityHandler;
+import com.tarinoita.solsweetpotato.platform.Platform;
 import com.tarinoita.solsweetpotato.tracking.FoodList;
-import org.apache.commons.lang3.tuple.ImmutablePair;
-import org.apache.commons.lang3.tuple.Pair;
-import net.minecraft.world.entity.player.Player;
+import com.tarinoita.solsweetpotato.tracking.FoodTracker;
+import com.tarinoita.solsweetpotato.util.Game;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraftforge.event.entity.living.LivingEvent;
-import net.minecraftforge.event.entity.player.PlayerEvent;
-import net.minecraftforge.eventbus.api.SubscribeEvent;
-import net.minecraftforge.fml.common.Mod;
-
-import java.util.*;
+import net.minecraft.world.entity.ai.attributes.AttributeInstance;
+import net.minecraft.world.entity.player.Player;
 
 /**
- * All updates to food diversity benefits go through this class.
+ * All updates to food diversity benefits go through this class. What a player gets for one attribute is a single
+ * modifier with a fixed id that isn't saved: it is set again whenever the player loads, so it can never add up.
  */
-@Mod.EventBusSubscriber(modid = SOLSweetPotato.MOD_ID)
-public class BenefitsHandler {
-    @SubscribeEvent
-    public static void tickBenefits(LivingEvent.LivingTickEvent event) {
-        if (!checkEvent(event)) {
-            return;
-        }
-
-        Player player = (Player) event.getEntity();
-        
-        if (!player.isAlive()) {
-        	return;
-        }
-
-        EffectBenefitsCapability effectBenefits = EffectBenefitsCapability.get(player);
-        effectBenefits.forEach(b -> b.onTick(player));
+public final class BenefitsHandler {
+    private BenefitsHandler() {
     }
 
+    /** Gives the player the benefits of this diversity and takes away the others. Health keeps its share of the maximum. */
     public static void updateBenefits(Player player, double diversity) {
-        if (player.getCommandSenderWorld().isClientSide) {
-            return;
-        }
-
-        FoodList foodList = FoodList.get(player);
-        if (foodList.getFoodsEaten() < SOLSweetPotatoConfig.minFoodsToActivate()) {
-            return;
-        }
-
-        List<List<Benefit>> benefitsList = ConfigHandler.getBenefitsList();
-        List<Double> thresholds = ConfigHandler.thresholds;
-
-        EffectBenefitsCapability effectBenefits = EffectBenefitsCapability.get(player);
-        effectBenefits.clear();
-
-        for (int i = 0; i < thresholds.size(); i++) {
-            double thresh = thresholds.get(i);
-            if (i >= benefitsList.size()) {
-                return;
-            }
-            benefitsList.get(i).forEach(b -> {
-                // != acts as XOR
-                if((diversity >= thresh) != b.isDetriment()) {
-                    b.applyTo(player);
-                } else {
-                    b.removeFrom(player);
-                }
-            });
-        }
-    }
-
-    @SubscribeEvent
-    public static void onPlayerLogin(PlayerEvent.PlayerLoggedInEvent event) {
-        updatePlayer(event);
-        CapabilityHandler.syncFoodList(event.getEntity());
-    }
-
-    @SubscribeEvent
-    public static void onPlayerLoggedOut(PlayerEvent.PlayerLoggedOutEvent event) {
-    	Player player = event.getEntity();
-    	player.reviveCaps();
-        removeAllBenefits(player);
-        player.invalidateCaps();
-    }
-
-    public static void removeAllBenefits(Player player) {
-        List<List<Benefit>> benefitsList = ConfigHandler.getBenefitsList();
-        benefitsList.forEach(bt -> bt.forEach(b -> b.removeFrom(player)));
-    }
-
-    public static void updatePlayer(LivingEvent event) {
-        if (!checkEvent(event)) {
-            return;
-        }
-
-        Player player = (Player) event.getEntity();
-
-        updatePlayer(player);
+        if (!(player instanceof ServerPlayer)) return;
+        float health = player.getHealth(), oldMax = player.getMaxHealth();
+        apply(player, diversity);
+        rescale(player, health, oldMax);
     }
 
     public static void updatePlayer(Player player) {
-        if (player.level().isClientSide) {
-            return;
-        }
-
-        FoodList foodList = FoodList.get(player);
-        double diversity = foodList.foodDiversity();
-
-        updateBenefits(player, diversity);
+        if (player instanceof ServerPlayer) updateBenefits(player, FoodList.get(player).foodDiversity());
     }
 
-    public static boolean checkEvent(LivingEvent event) {
-        if (!(event.getEntity() instanceof Player))
-            return false;
-
-        Player player = (Player) event.getEntity();
-
-        if (player.level().isClientSide)
-            return false;
-
-        ServerPlayer serverPlayer = (ServerPlayer) player;
-        boolean isInSurvival = serverPlayer.gameMode.isSurvival();
-        return !SOLSweetPotatoConfig.limitProgressionToSurvival() || isInSurvival;
+    /** Without touching the player's health: for a player that is just loading or respawning. */
+    public static void restore(ServerPlayer player) {
+        apply(player, FoodList.get(player).foodDiversity());
     }
 
-    public static Pair<List<BenefitInfo>, List<BenefitInfo>> getBenefitInfo(double active_threshold, int foodEaten) {
-        // Can be called on client
-        List<BenefitInfo> activeBenefitInfo = new ArrayList<>();
-        List<BenefitInfo> inactiveBenefitInfo = new ArrayList<>();
-
-        if (foodEaten < SOLSweetPotatoConfig.minFoodsToActivate()) {
-            active_threshold = -1;
-        }
-
-        List<List<Benefit>> benefitsList = ConfigHandler.getBenefitsList();
-        List<Double> thresholds = ConfigHandler.thresholds;
-
-        for (int i = 0; i < thresholds.size(); i++) {
-            double thresh = thresholds.get(i);
-            if (i >= benefitsList.size()) {
-                break;
-            }
-            if (active_threshold >= thresh) {
-                benefitsList.get(i).forEach(b -> activeBenefitInfo.add(
-                        new BenefitInfo(b.getType(), b.getName(), b.getValue(), thresh, b.isDetriment())));
-            }
-            else {
-                benefitsList.get(i).forEach(b -> inactiveBenefitInfo.add(
-                        new BenefitInfo(b.getType(), b.getName(), b.getValue(), thresh, b.isDetriment())));
+    public static void removeAllBenefits(Player player) {
+        if (!(player instanceof ServerPlayer)) return;
+        FoodList.get(player).activeEffects.clear();
+        for (List<Benefit> benefits : SOLSweetPotatoConfig.getBenefits()) {
+            for (Benefit benefit : benefits) {
+                AttributeInstance attribute = benefit instanceof AttributeBenefit ? Game.attribute(player, benefit.getName()) : null;
+                if (attribute != null) Game.setModifier(attribute, modifierId(benefit.getName()), 0);
             }
         }
+    }
 
-        activeBenefitInfo.sort((bi1, bi2) -> Boolean.compare(bi1.detriment, bi2.detriment));
-        inactiveBenefitInfo.sort((bi1, bi2) -> Boolean.compare(bi1.detriment, bi2.detriment));
+    /** Takes the benefits away under the old rules and gives them again under the ones that {@code change} brings. */
+    public static void refreshAll(List<ServerPlayer> players, Runnable change) {
+        Map<ServerPlayer, float[]> before = new HashMap<>();
+        for (ServerPlayer player : players) {
+            before.put(player, new float[] {player.getHealth(), player.getMaxHealth()});
+            removeAllBenefits(player);
+        }
+        change.run();
+        before.forEach((player, health) -> {
+            restore(player);
+            rescale(player, health[0], health[1]);
+        });
+    }
 
-        return new ImmutablePair<>(activeBenefitInfo, inactiveBenefitInfo);
+    private static void apply(Player player, double diversity) {
+        FoodList foods = FoodList.get(player);
+        boolean enough = foods.getFoodsEaten() >= SOLSweetPotatoConfig.minFoodsToActivate();
+        Map<String, Double> attributes = new LinkedHashMap<>();
+        Map<String, EffectBenefit> effects = new LinkedHashMap<>();
+        for (List<Benefit> benefits : SOLSweetPotatoConfig.getBenefits()) {
+            for (Benefit benefit : benefits) {
+                boolean active = enough && benefit.isActive(diversity);
+                if (benefit instanceof AttributeBenefit) attributes.merge(benefit.getName(), active ? benefit.getValue() : 0, Double::sum);
+                // of the same effect only the one with the highest threshold
+                else if (active) effects.put(benefit.getName(), (EffectBenefit) benefit);
+            }
+        }
+        attributes.forEach((name, amount) -> {
+            AttributeInstance attribute = Game.attribute(player, name);
+            if (attribute != null) Game.setModifier(attribute, modifierId(name), amount);
+        });
+        foods.activeEffects.clear();
+        foods.activeEffects.addAll(effects.values());
+    }
+
+    private static String modifierId(String attribute) {
+        return "benefits/" + attribute.replace(':', '/');
+    }
+
+    private static void rescale(Player player, float health, float oldMax) {
+        float max = player.getMaxHealth();
+        // First Aid has health for each body part and does this itself
+        if (max == oldMax || !player.isAlive() || Platform.get().isModLoaded("firstaid")) return;
+        player.setHealth(health * max / oldMax);
+    }
+
+    public static void tick(ServerPlayer player) {
+        if (player.tickCount % 10 != 0 || !player.isAlive() || !FoodTracker.counts(player)) return;
+        for (EffectBenefit effect : FoodList.get(player).activeEffects) effect.tick(player);
+    }
+
+    /** All benefits, those the player has first; works on the client. */
+    public static List<BenefitInfo> getBenefitInfo(double diversity, int foodsEaten) {
+        boolean enough = foodsEaten >= SOLSweetPotatoConfig.minFoodsToActivate();
+        List<BenefitInfo> active = new ArrayList<>(), inactive = new ArrayList<>();
+        for (List<Benefit> benefits : SOLSweetPotatoConfig.getBenefits()) {
+            for (Benefit benefit : benefits) {
+                boolean has = enough && benefit.isActive(diversity);
+                (has ? active : inactive).add(new BenefitInfo(benefit, has));
+            }
+        }
+        active.addAll(inactive);
+        return active;
     }
 }

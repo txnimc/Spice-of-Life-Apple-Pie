@@ -1,395 +1,266 @@
 package com.tarinoita.solsweetpotato;
 
-import com.tarinoita.solsweetpotato.tracking.CapabilityHandler;
-import com.tarinoita.solsweetpotato.tracking.benefits.BenefitsHandler;
-import com.google.common.collect.Lists;
-import net.minecraft.world.entity.player.Player;
-import net.minecraft.server.MinecraftServer;
-import net.minecraft.server.players.PlayerList;
-import net.minecraft.world.item.Item;
-import net.minecraftforge.common.ForgeConfigSpec;
-import net.minecraftforge.common.ForgeConfigSpec.*;
-import net.minecraftforge.eventbus.api.SubscribeEvent;
-import net.minecraftforge.fml.ModLoadingContext;
-import net.minecraftforge.fml.common.Mod;
-import net.minecraftforge.fml.config.ModConfig;
-import net.minecraftforge.fml.event.config.ModConfigEvent;
-import net.minecraftforge.registries.ForgeRegistries;
-import net.minecraftforge.server.ServerLifecycleHooks;
-import org.apache.commons.lang3.tuple.Pair;
-
-import java.util.*;
+import com.tarinoita.solsweetpotato.tracking.benefits.Benefit;
+import com.tarinoita.solsweetpotato.util.Options;
+import com.tarinoita.solsweetpotato.util.Toml;
+import com.tarinoita.solsweetpotato.utils.BenefitsParser;
+import com.tarinoita.solsweetpotato.utils.ComplexityParser;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
 import java.util.regex.Pattern;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.world.item.Item;
 
+/**
+ * The rules: what the server's config file says, solapplepie-server.toml. The server reads it ({@link ConfigHandler})
+ * and sends it to its players, so both sides calculate with the same numbers.
+ */
+public final class SOLSweetPotatoConfig {
+    /** The names and the layout are those of the file Forge made up to version 2.3, so old files keep working. */
+    public static final Options OPTIONS = new Options()
+        .add("Benefits", "thresholds", List.of(2.0, 5.0, 7.0, 10.0, 15.0, 20.0, 25.0, 30.0, 35.0, 40.0, 45.0, 50.0, 60.0, 70.0, 80.0, 90.0, 100.0),
+            "A list of diversity value thresholds, in ascending order. When the player's food diversity reaches a threshold,",
+            "they will get the benefits associated with that threshold.")
+        .add("Benefits", "benefitsUnparsed", List.of(
+            "effect,speed,0",
+            "attribute,generic.max_health,1",
+            "attribute,generic.max_health,1;effect,haste,0",
+            "attribute,generic.max_health,1;effect,strength,0",
+            "attribute,generic.max_health,1;attribute,generic.armor_toughness,2",
+            "attribute,generic.max_health,1;effect,regeneration,0",
+            "attribute,generic.max_health,1;effect,speed,1",
+            "attribute,generic.max_health,1;effect,strength,0",
+            "attribute,generic.max_health,1;effect,luck,0",
+            "attribute,generic.max_health,1;attribute,generic.knockback_resistance,1",
+            "attribute,generic.max_health,1;attribute,generic.movement_speed,0.01",
+            "attribute,generic.max_health,1;attribute,generic.armor_toughness,2",
+            "attribute,generic.max_health,1;effect,haste,1",
+            "attribute,generic.max_health,1;effect,strength,1",
+            "attribute,generic.max_health,1;attribute,generic.armor_toughness,2",
+            "attribute,generic.max_health,1;effect,strength,2",
+            "attribute,generic.max_health,1;effect,luck,1"),
+            "Define custom benefits here. Each entry in the list corresponds to a benefit that will be obtained",
+            "at the corresponding diversity threshold defined in the list above. For example, the first entry in",
+            "this list will be applied when the player's food diversity reaches the number in the first entry in",
+            "the threshold list above.",
+            "A benefit can also be marked as a detriment. In that case, its activation is reversed.",
+            "A detriment is applied while the player has less diversity than the threshold,",
+            "and will be removed when the threshold is reached.",
+            "Each benefit is a string with the following form: [+/-][type],[registry name],[value] (without the brackets)",
+            "A leading plus (or the lack of a symbol) denotes a benefit, while a minus denotes a detriment.",
+            "The type can either be 'attribute' for attribute modifiers or 'effect' for potion effects",
+            "Registry names for common vanilla attributes are",
+            "generic.max_health, generic.knockback_resistance, generic.movement_speed, generic.luck,",
+            "generic.attack_damage, generic.attack_speed, generic.armor, generic.armor_toughness",
+            "(since Minecraft 1.21.2 without the generic., but the old names keep working here)",
+            "The value of attributes is the numerical number that will be added to that attribute",
+            "Use a negative number for subtraction. Multiplicative modifiers are not supported.",
+            "For potion effects, the value is an integer and is the potion effect amplifier. Note",
+            "that the amplifier is 0 indexed, so minecraft:strength,1 corresponds to Strength II",
+            "",
+            "To add multiple benefits to the same threshold, separate them by a semicolon ';'",
+            "Make sure that you have NO SPACES!",
+            "As an example, 'attribute,generic.max_health,2;effect,strength,1' will give both +2 max hp",
+            "and Strength II at the corresponding threshold.",
+            "'attribute,generic.attack_damage,1;-effect,slowness,0' will give +1 attack damage at the corresponding threshold",
+            "and Slowness I below the corresponding threshold.")
+        .add("Benefits", "minFoodsToActivate", 0, 0, 1000,
+            "The minimum number of foods a player needs to eat before any benefits are applied.")
+        .add("Filtering", "blacklist", List.of(),
+            "Foods in this list won't contribute to food diversity. A * stands for anything, such as examplemod:*_pie")
+        .add("Filtering", "whitelist", List.of(),
+            "When this list contains anything, the blacklist is ignored and instead only foods from here count.")
+        .add("Filtering", "lunchboxBlacklist", List.of(),
+            "Foods in this list can't be put into the lunchbag and the lunchboxes. Like above, a * stands for anything.")
+        .add("Miscellaneous", "resetOnDeath", false,
+            "Whether or not to reset food diversity on death, effectively losing all benefits.")
+        .add("Miscellaneous", "limitProgressionToSurvival", false,
+            "If true, eating foods outside of survival mode (e.g. creative/adventure) is not tracked.")
+        .add("Miscellaneous", "queueSize", 32, 1, 1000,
+            "How many foods should be tracked. I.e., how many food items eaten in the past should count toward food diversity.",
+            "Note that the larger this is, the higher your potential diversity value can be, so keep this mind",
+            "if you are defining custom thresholds/benefits above.",
+            "!!!If you update queueSize, and leave the other advanced options unchanged,",
+            "make sure you change endDecay (below) to match queueSize, or else nothing will change!!!")
+        .add("Advanced", "minContribution", 0.0, 0.0, 1.0,
+            "These config options all affect the technical details of how diversity is calculated.",
+            "Please look at the explanation on the wiki on the github to see how these values work.",
+            "",
+            "Lowest possible diversity contribution a food can give. This is a multiplier, not an",
+            "absolute value!")
+        .add("Advanced", "defaultContribution", 1.0, 0.0, 100.0,
+            "The default diversity value when you eat a food. There is little reason to ever change this.")
+        .add("Advanced", "endDecay", 32, 0, 1000,
+            "How many meals in the past should the diversity penalty stop from.",
+            "**Needs to be less than queueSize and greater than startDecay!!!**",
+            "Note that if you update queueSize, to retain the default behavior, you need to also",
+            "set endDecay equal to the queueSize")
+        .add("Advanced", "startDecay", 0, 0, 1000,
+            "How many meals in the past should the diversity time penalty start to apply.",
+            "**Needs to be less than queueSize and less than or equal to endDecay!!!**")
+        .add("Advanced", "shouldForbiddenCount", true,
+            "Whether blacklisted foods should still take a spot in the queue, even if they don't contribute any diversity.")
+        .add("Complexity", "complexityUnparsed", List.of(
+            "minecraft:cooked_porkchop,2",
+            "minecraft:cooked_beef,2",
+            "minecraft:golden_carrot,2",
+            "minecraft:golden_apple,4",
+            "minecraft:enchanted_golden_apple,10",
+            "largemeals:sweet_berry_custard,5",
+            "largemeals:pufferfish_broth,5",
+            "largemeals:mushroom_pot_pie,5",
+            "largemeals:hearty_lunch,6",
+            "farmersrespite:green_tea,3",
+            "farmersrespite:yellow_tea,3",
+            "farmersrespite:coffee,3",
+            "farmersrespite:black_tea,3",
+            "farmersrespite:rose_hip_tea,3",
+            "farmersrespite:dandelion_tea,3",
+            "farmersrespite:rose_hip_pie_slice,4",
+            "farmersrespite:coffee_cake_slice,4",
+            "farmersrespite:blazing_chili,5",
+            "farmersdelight:cake_slice,4",
+            "farmersdelight:chocolate_pie_slice,4",
+            "farmersdelight:apple_pie_slice,4",
+            "farmersdelight:sweet_berry_cheesecake_slice,4"),
+            "Define custom complexity values for individual foods here.",
+            "The complexity value of a food is how much diversity points it gives.",
+            "The value of foods not defined here depends on how filling they are, multiplied by defaultContribution.",
+            "Each entry in the list should be a string defining one food, and the format is [registry name],[value]",
+            "Entries for foods of mods that aren't installed are ignored.",
+            "Note that tags are NOT currently supported.");
 
-@Mod.EventBusSubscriber(modid = SOLSweetPotato.MOD_ID)
-public final class SOLSweetPotatoConfig
-{
-	private static String localizationPath(String path) {
-		return "config." + SOLSweetPotato.MOD_ID + "." + path;
-	}
-	
-	public static final Server SERVER;
-	public static final ForgeConfigSpec SERVER_SPEC;
+    private static volatile SOLSweetPotatoConfig current = new SOLSweetPotatoConfig(OPTIONS.read(Map.of(), new ArrayList<>()), new ArrayList<>());
 
-	static {
-		Pair<Server, ForgeConfigSpec> specPair = new Builder().configure(Server::new);
-		SERVER = specPair.getLeft();
-		SERVER_SPEC = specPair.getRight();
-	}
-	
-	public static final Client CLIENT;
-	public static final ForgeConfigSpec CLIENT_SPEC;
-	
-	static {
-		Pair<Client, ForgeConfigSpec> specPair = new Builder().configure(Client::new);
-		CLIENT = specPair.getLeft();
-		CLIENT_SPEC = specPair.getRight();
-	}
-	
-	public static void setUp() {
-		ModLoadingContext context = ModLoadingContext.get();
-		context.registerConfig(ModConfig.Type.SERVER, SERVER_SPEC);
-		context.registerConfig(ModConfig.Type.CLIENT, CLIENT_SPEC);
-	}
-	
-	@SubscribeEvent
-	public static void onConfigReload(ModConfigEvent.Reloading event) {
-		MinecraftServer currentServer = ServerLifecycleHooks.getCurrentServer();
-		if (currentServer == null) return;
-		
-		PlayerList players = currentServer.getPlayerList();
-		for (Player player : players.getPlayers()) {
-			BenefitsHandler.removeAllBenefits(player);
-			BenefitsHandler.updatePlayer(player);
-			CapabilityHandler.syncFoodList(player);
-		}
-	}
+    private final Map<String, Object> values;
+    private final List<Double> thresholds;
+    private final List<List<Benefit>> benefits;
+    private final Map<Item, Double> complexity;
+    private final Pattern blacklist, whitelist, lunchboxBlacklist;
+    private final int size, startDecay, endDecay, minFoods;
+    private final double minContribution, defaultContribution;
 
-	public static List<String> getBlacklist() {
-		return new ArrayList<>(SERVER.blacklist.get());
-	}
-	
-	public static List<String> getWhitelist() {
-		return new ArrayList<>(SERVER.whitelist.get());
-	}
+    /** @param problems gets what is wrong with the values */
+    SOLSweetPotatoConfig(Map<String, Object> values, List<String> problems) {
+        this.values = values;
+        thresholds = list("Benefits.thresholds");
+        benefits = BenefitsParser.parse(list("Benefits.benefitsUnparsed"), thresholds, problems);
+        complexity = ComplexityParser.parse(list("Complexity.complexityUnparsed"), problems);
+        blacklist = pattern(list("Filtering.blacklist"));
+        whitelist = pattern(list("Filtering.whitelist"));
+        lunchboxBlacklist = pattern(list("Filtering.lunchboxBlacklist"));
+        size = (Integer) values.get("Miscellaneous.queueSize");
+        startDecay = (Integer) values.get("Advanced.startDecay");
+        endDecay = (Integer) values.get("Advanced.endDecay");
+        minFoods = (Integer) values.get("Benefits.minFoodsToActivate");
+        minContribution = (Double) values.get("Advanced.minContribution");
+        defaultContribution = (Double) values.get("Advanced.defaultContribution");
+        if (startDecay > endDecay || endDecay > size) problems.add("startDecay, endDecay and queueSize have to be in ascending order: no food counts now");
+    }
 
-	public static List<String> getBenefitsUnparsed() { return new ArrayList<>(SERVER.benefitsUnparsed.get()); }
+    @SuppressWarnings("unchecked")
+    private <T> List<T> list(String name) {
+        return (List<T>) values.get(name);
+    }
 
-	public static List<String> getComplexityUnparsed() {return new ArrayList<>(SERVER.complexityUnparsed.get());}
+    public static SOLSweetPotatoConfig get() {
+        return current;
+    }
 
-	public static List<Double> getThresholds() { return new ArrayList<>(SERVER.thresholds.get()); }
+    static void set(SOLSweetPotatoConfig config) {
+        current = config;
+    }
 
-	public static boolean shouldResetOnDeath() {
-		return SERVER.shouldResetOnDeath.get();
-	}
-	
-	public static boolean limitProgressionToSurvival() {
-		return SERVER.limitProgressionToSurvival.get();
-	}
+    /** What the clients need to know. */
+    public static String forClients() {
+        return OPTIONS.write(current.values, false);
+    }
 
-	public static boolean shouldForbiddenCount() { return SERVER.shouldForbiddenCount.get(); }
+    public static void acceptFromServer(String text) {
+        try {
+            current = new SOLSweetPotatoConfig(OPTIONS.read(Toml.parse(text), new ArrayList<>()), new ArrayList<>());
+        } catch (Toml.ParseException e) {
+            SOLSweetPotato.LOGGER.error("Can't read the server's config", e);
+        }
+    }
 
-	public static Integer size() {
-		return SERVER.queueSize.get();
-	}
+    public static List<Double> getThresholds() {
+        return current.thresholds;
+    }
 
-	public static Integer endDecay() {
-		return SERVER.endDecay.get();
-	}
+    /** The benefits of each threshold. */
+    public static List<List<Benefit>> getBenefits() {
+        return current.benefits;
+    }
 
-	public static Integer startDecay() {
-		return SERVER.startDecay.get();
-	}
+    /** Null when the config has no value for it. */
+    public static Double getComplexity(Item food) {
+        return current.complexity.get(food);
+    }
 
-	public static Double minContribution() {
-		return SERVER.minContribution.get();
-	}
+    public static boolean shouldResetOnDeath() {
+        return (Boolean) current.values.get("Miscellaneous.resetOnDeath");
+    }
 
-	public static Double defaultContribution() {
-		return SERVER.defaultContribution.get();
-	}
+    public static boolean limitProgressionToSurvival() {
+        return (Boolean) current.values.get("Miscellaneous.limitProgressionToSurvival");
+    }
 
-	public static Integer minFoodsToActivate() {
-		return SERVER.minFoodsToActivate.get();
-	}
-	
-	public static class Server {
-		public final ConfigValue<List<? extends String>> blacklist;
-		public final ConfigValue<List<? extends String>> whitelist;
+    public static boolean shouldForbiddenCount() {
+        return (Boolean) current.values.get("Advanced.shouldForbiddenCount");
+    }
 
-		public final IntValue queueSize;
-		
-		public final BooleanValue shouldResetOnDeath;
-		public final BooleanValue limitProgressionToSurvival;
+    public static int size() {
+        return current.size;
+    }
 
-		public final ConfigValue<List<? extends Double>> thresholds;
-		public final ConfigValue<List<? extends String>> benefitsUnparsed;
-		public final IntValue minFoodsToActivate;
+    public static int endDecay() {
+        return current.endDecay;
+    }
 
-		public final DoubleValue minContribution;
-		public final DoubleValue defaultContribution;
-		public final IntValue endDecay;
-		public final IntValue startDecay;
+    public static int startDecay() {
+        return current.startDecay;
+    }
 
-		public final BooleanValue shouldForbiddenCount;
+    public static double minContribution() {
+        return current.minContribution;
+    }
 
-		public final ConfigValue<List<? extends String>> complexityUnparsed;
+    public static double defaultContribution() {
+        return current.defaultContribution;
+    }
 
-		Server(Builder builder) {
-			builder.push("Benefits");
+    public static int minFoodsToActivate() {
+        return current.minFoods;
+    }
 
-			thresholds = builder
-					.translation(localizationPath("thresholds"))
-					.comment(" A list of diversity value thresholds, in ascending order. When the player's food diversity reaches a threshold,\n"
-							+" they will get the benefits associated with that threshold.\n"
-							+"\n")
-					.defineList("thresholds", Lists.newArrayList(2.0, 5.0, 7.0, 10.0, 15.0, 20.0, 25.0, 30.0, 35.0, 40.0, 45.0, 50.0, 60.0, 70.0, 80.0, 90.0, 100.0), e -> e instanceof Double);
+    /** Whether eating it does anything for the diversity. */
+    public static boolean isAllowed(Item food) {
+        SOLSweetPotatoConfig config = current;
+        return config.whitelist != null ? matches(config.whitelist, food) : !matches(config.blacklist, food);
+    }
 
-			benefitsUnparsed = builder
-					.translation(localizationPath("benefits_unparsed"))
-					.comment(" \n Define custom benefits here. Each entry in the list corresponds to a benefit that will be obtained\n"
-							+" at the corresponding diversity threshold defined the list above. For example, the first entry in\n"
-							+" this list will be applied when the player's food diversity reaches the number in the first entry in\n"
-							+" the threshold list above.\n"
-							+" A benefit can also be marked as a detriment. In that case, its activation is reversed.\n"
-							+" A detriment is applied while the player has less diversity than the threshold,\n"
-							+" and will be removed when the threshold is reached.\n"
-							+" Each benefit is a string with the following form: [+/-][type],[registry name],[value] (without the brackets)\n"
-							+" A leading plus (or the of a symbol) denotes a benefit, while a minus denotes a detriment.\n"
-							+" The type can either be 'attribute' for attribute modifiers or 'effect' for potion effects\n"
-							+" Registry names for common vanila attributes are \n"
-							+" generic.max_health, generic.knockback_resistance, generic.movement_speed, generic.luck, \n"
-							+" generic.attack_damage, generic.attack_speed, generic.armor, generic.armor_toughness \n"
-							+" The value of attributes is the numerical number that will be added to that attribute\n"
-							+" Use a negative number for subtraction. Multiplicative modifiers are not supported.\n"
-							+" For potion effects, the value is an integer and is the potion effect amplifier. Note\n"
-							+" that the amplifier is 0 indexed, so minecraft:strength,1 corresponds to Strength II\n"
-							+"\n"
-							+" To add multiple benefits to the same threshold, separate them by a semicolon ';'\n"
-							+" Make sure that you have NO SPACES!\n"
-							+" As an example, 'attribute,generic.max_health,2;effect,strength,1' will give both +2 max hp\n"
-							+" and Strength II at the corresponding threshold.\n"
-							+" 'attribute,generic.attack_damage,1;-effect,slowness,0' will give +1 attack damage at the corresponding threshold\n"
-							+" and Slowness I below the corresponding threshold.\n"
-							+"\n")
-					.defineList("benefitsUnparsed", Lists.newArrayList(
-							"effect,speed,0",
-							"attribute,generic.max_health,1",
-							"attribute,generic.max_health,1;effect,haste,0",
-							"attribute,generic.max_health,1;effect,strength,0",
-							"attribute,generic.max_health,1;attribute,generic.armor_toughness,2",
-							"attribute,generic.max_health,1;effect,regeneration,0",
-							"attribute,generic.max_health,1;effect,speed,1",
-							"attribute,generic.max_health,1;effect,strength,0",
-							"attribute,generic.max_health,1;effect,luck,0",
-							"attribute,generic.max_health,1;attribute,generic.knockback_resistance,1",
-							"attribute,generic.max_health,1;attribute,generic.speed,2",
-							"attribute,generic.max_health,1;attribute,generic.armor_toughness,2",
-							"attribute,generic.max_health,1;effect,haste,1",
-							"attribute,generic.max_health,1;effect,strength,1",
-							"attribute,generic.max_health,1;attribute,generic.armor_toughness,2",
-							"attribute,generic.max_health,1;effect,strength,2",
-							"attribute,generic.max_health,1;effect,luck,1"),
-							e -> e instanceof String);
+    public static boolean shouldCount(Item food) {
+        return isAllowed(food);
+    }
 
-			minFoodsToActivate = builder
-					.translation(localizationPath("min_foods_to_activate"))
-					.comment(" The minimum number of foods a player needs to eat before any benefits are applied.\n"
-							 +"\n")
-					.defineInRange("minFoodsToActivate", 0, 0, 1000);
+    public static boolean isAllowedInLunchbox(Item food) {
+        return !matches(current.lunchboxBlacklist, food);
+    }
 
-			builder.pop();
-			builder.push("Filtering");
+    private static boolean matches(Pattern pattern, Item food) {
+        return pattern != null && pattern.matcher(BuiltInRegistries.ITEM.getKey(food).toString()).matches();
+    }
 
-			blacklist = builder
-					.translation(localizationPath("blacklist"))
-					.comment(" Foods in this list won't contribute to food diversity.\n"
-							+"\n")
-					.defineList("blacklist", Lists.newArrayList(), e -> e instanceof String);
-
-			whitelist = builder
-					.translation(localizationPath("whitelist"))
-					.comment("\n When this list contains anything, the blacklist is ignored and instead only foods from here count.\n"
-							+"\n")
-					.defineList("whitelist", Lists.newArrayList(), e -> e instanceof String);
-
-			builder.pop();
-			builder.push("Miscellaneous");
-
-			shouldResetOnDeath = builder
-					.translation(localizationPath("reset_on_death"))
-					.comment(" Whether or not to reset food diversity on death, effectively losing all benefits.\n"
-							+"\n")
-					.define("resetOnDeath", false);
-
-			limitProgressionToSurvival = builder
-					.translation(localizationPath("limit_progression_to_survival"))
-					.comment("\n If true, eating foods outside of survival mode (e.g. creative/adventure) is not tracked.\n"
-							+"\n")
-					.define("limitProgressionToSurvival", false);
-
-			queueSize = builder
-					.translation(localizationPath("queue_size"))
-					.comment("\n How many foods should be tracked. I.e., how many food items eaten in the past should count toward food diversity.\n"
-							+" Note that the larger this is, the higher your potential diversity value can be, so keep this mind\n"
-							+" if you are defining custom thresholds/benefits above.\n"
-							+" !!!If you update queueSize, and leave the other advanced options unchanged,\n"
-							+" make sure you change endDecay (below) to match queueSize, or else nothing will change!!!\n"
-							+"\n")
-					.defineInRange("queueSize", 32, 1, 1000);
-
-			builder.pop();
-			builder.push("Advanced");
-
-			minContribution = builder
-					.translation(localizationPath("min_contribution"))
-					.comment(" These config options all affect the technical details of how diversity is calculated.\n"
-							+" Please look at the explanation on the wiki on the github to see how these values work.\n"
-							+"\n"
-							+" Lowest possible diversity contribution a food can give. This is a multiplier, not an\n"
-							+" absolute value!\n"
-							+"\n")
-					.defineInRange("minContribution", 0.0, 0.0, 1.0);
-
-			defaultContribution = builder
-					.translation(localizationPath("default_contribution"))
-					.comment("\n The default diversity value when you eat a food. There is little reason to ever change this.\n"
-							+"\n")
-					.defineInRange("defaultContribution", 1.0, 0.0, 100.0);
-
-			endDecay = builder
-					.translation(localizationPath("end_decay"))
-					.comment("\n How many meals in the past should the diversity penalty stop from.\n"
-							+" **Needs to be less than queueSize and greater than startDecay!!!**\n"
-							+" Note that if you update queueSize, to retain the default behavior, you need to also\n"
-							+" set endDecay equal to the queueSize\n"
-							+"\n")
-					.defineInRange("endDecay", 32, 0, 1000);
-
-			startDecay = builder
-					.translation(localizationPath("start_decay"))
-					.comment("\n How many meals in the past should the diversity time penalty start to apply.\n"
-							+" **Needs to be less than queueSize and less than or equal to endDecay!!!**\n"
-							+"\n")
-					.defineInRange("startDecay", 0, 0, 1000);
-
-			shouldForbiddenCount = builder
-					.translation(localizationPath("should_forbidden_count"))
-					.comment("\n Whether blacklisted foods should still take a spot in the queue, even if they don't contribute any diversity.\n"
-							+"\n")
-					.define("shouldForbiddenCount", true);
-
-			builder.pop();
-			builder.push("Complexity");
-
-			complexityUnparsed = builder
-					.translation(localizationPath("complexity_unparsed"))
-					.comment(" Define custom complexity values for individual foods here.\n"
-							+" The complexity value of a food is how much diversity points it gives. \n"
-							+" The base diversity value of foods not defined here is equal to defaultContribution.\n"
-							+" Each entry in the list should be a string defining one food, and the format is [registry name],[value]\n"
-							+" Note that tags are NOT currently supported.\n"
-							+"\n")
-					.defineList("complexityUnparsed", Lists.newArrayList(
-									"minecraft:cooked_porkchop,2",
-									"minecraft:cooked_beef,2",
-									"minecraft:golden_carrot,2",
-									"minecraft:golden_apple,4",
-									"minecraft:enchanted_golden_apple,10",
-
-									"largemeals:sweet_berry_custard,5",
-									"largemeals:pufferfish_broth,5",
-									"largemeals:mushroom_pot_pie,5",
-									"largemeals:hearty_lunch,6",
-
-									"farmersrespite:green_tea,3",
-									"farmersrespite:yellow_tea,3",
-									"farmersrespite:coffee,3",
-									"farmersrespite:black_tea,3",
-									"farmersrespite:rose_hip_tea,3",
-									"farmersrespite:dandelion_tea,3",
-									"farmersrespite:black_tea,3",
-
-									"farmersrespite:rose_hip_pie_slice,4",
-									"farmersrespite:coffee_cake_slice,4",
-									"farmersrespite:blazing_chili,5",
-
-									"farmersdelight:cake_slice,4",
-									"farmersdelight:chocolate_pie_slice,4",
-									"farmersdelight:apple_pie_slice,4",
-									"farmersdelight:sweet_berry_cheesecake_slice,4"),
-							e -> e instanceof String);
-
-			builder.pop();
-		}
-	}
-
-	public static boolean isFoodTooltipEnabled() {
-		return CLIENT.isFoodTooltipEnabled.get();
-	}
-
-	public static boolean shouldShowInactiveBenefits() { return CLIENT.shouldShowInactiveBenefits.get(); }
-
-	public static class Client {
-		public final BooleanValue isFoodTooltipEnabled;
-		public final BooleanValue shouldShowInactiveBenefits;
-		
-		Client(Builder builder) {
-			builder.push("miscellaneous");
-			
-			isFoodTooltipEnabled = builder
-				.translation(localizationPath("is_food_tooltip_enabled"))
-				.comment(" If true, foods indicate in their tooltips the last time they've been eaten, and their current diversity contribution."
-						+"\n")
-				.define("isFoodTooltipEnabled", true);
-
-			shouldShowInactiveBenefits = builder
-				.translation(localizationPath("should_show_inactive_benefits"))
-				.comment("\n If true, the food book lists benefits that you haven't acquired yet, in addition to the ones you have.\n"
-						+"\n")
-				.define("shouldShowInactiveBenefits", true);
-			
-			builder.pop();
-		}
-	}
-	
-	// TODO: investigate performance of all these get() calls
-	
-	public static boolean hasWhitelist() {
-		return !SERVER.whitelist.get().isEmpty();
-	}
-	
-	public static boolean isAllowed(Item food) {
-		String id = Objects.requireNonNull(ForgeRegistries.ITEMS.getKey(food)).toString();
-		if (hasWhitelist()) {
-			return matchesAnyPattern(id, SERVER.whitelist.get());
-		} else {
-			return !matchesAnyPattern(id, SERVER.blacklist.get());
-		}
-	}
-	
-	public static boolean shouldCount(Item food) {
-		return isAllowed(food);
-	}
-
-	private static boolean matchesAnyPattern(String query, Collection<? extends String> patterns) {
-		for (String glob : patterns) {
-			StringBuilder pattern = new StringBuilder(glob.length());
-			for (String part : glob.split("\\*", -1)) {
-				if (!part.isEmpty()) { // not necessary
-					pattern.append(Pattern.quote(part));
-				}
-				pattern.append(".*");
-			}
-			
-			// delete extraneous trailing ".*" wildcard
-			pattern.delete(pattern.length() - 2, pattern.length());
-			
-			if (Pattern.matches(pattern.toString(), query)) {
-				return true;
-			}
-		}
-		return false;
-	}
+    /** Null for an empty list. */
+    static Pattern pattern(List<String> globs) {
+        if (globs.isEmpty()) return null;
+        StringBuilder pattern = new StringBuilder();
+        for (String glob : globs) {
+            if (!pattern.isEmpty()) pattern.append('|');
+            pattern.append(Pattern.quote(glob.trim()).replace("*", "\\E.*\\Q"));
+        }
+        return Pattern.compile(pattern.toString());
+    }
 }

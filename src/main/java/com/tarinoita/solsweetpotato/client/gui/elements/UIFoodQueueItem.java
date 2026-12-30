@@ -3,48 +3,47 @@ package com.tarinoita.solsweetpotato.client.gui.elements;
 import com.tarinoita.solsweetpotato.client.TooltipHandler;
 import com.tarinoita.solsweetpotato.tracking.FoodInstance;
 import com.tarinoita.solsweetpotato.tracking.FoodList;
-import net.minecraft.client.gui.GuiGraphics;
-import net.minecraft.client.gui.GuiGraphics;
-import net.minecraft.network.chat.*;
-import net.minecraft.world.item.ItemStack;
-
 import java.util.ArrayList;
 import java.util.List;
+import net.minecraft.ChatFormatting;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.MutableComponent;
+import net.minecraft.resources.Identifier;
+import net.minecraft.world.item.ItemStack;
 
-
-/**
- * Renders an ItemStack representing a food in the FoodList. Has a unique tooltip that displays that food item's
- * contribution to the food diversity.
- */
-public class UIFoodQueueItem extends UIItemStack{
+/** A food in the food list. Its tooltip says what it contributes to the food diversity. */
+public final class UIFoodQueueItem extends UIItemStack {
+    private final FoodInstance food;
     private final int lastEaten;
 
-    public UIFoodQueueItem(ItemStack itemStack, int lastEaten) {
-        super(itemStack);
-
+    public UIFoodQueueItem(FoodInstance food, int lastEaten) {
+        super(new ItemStack(food.item));
+        this.food = food;
         this.lastEaten = lastEaten;
     }
 
     @Override
-    protected void renderTooltip(GuiGraphics matrices, int mouseX, int mouseY) {
-        List<Component> tooltip = getFoodQueueTooltip();
-        renderTooltip(matrices, itemStack, tooltip, mouseX, mouseY);
-    }
-
-    private List<Component> getFoodQueueTooltip() {
-        Component foodName =  Component.translatable(itemStack.getItem().getDescriptionId(itemStack))
-                .withStyle(itemStack.getRarity().color);
-
+    protected void renderTooltip(GuiGraphicsExtractor graphics, int mouseX, int mouseY) {
         List<Component> tooltip = new ArrayList<>();
-        tooltip.add(foodName);
-
-        Component space = Component.literal("");
-        tooltip.add(space);
-
-        double contribution = FoodList.calculateDiversityContribution(new FoodInstance(itemStack.getItem()), lastEaten);
-
-        TooltipHandler.addDiversityInfoTooltips(tooltip, contribution, lastEaten);
-
-        return tooltip;
+        //? if >=1.21 {
+        tooltip.add(Component.empty().append(itemStack.getHoverName()).withStyle(itemStack.getRarity().color()));
+        //?} else {
+        /*tooltip.add(Component.empty().append(itemStack.getHoverName()).withStyle(itemStack.getRarity().color));
+        *///?}
+        if (!food.ingredients.isEmpty()) {
+            MutableComponent ingredients = Component.empty();
+            for (String id : food.ingredients.split(",")) {
+                Identifier item = Identifier.tryParse(id);
+                if (item == null) continue;
+                if (!ingredients.getSiblings().isEmpty()) ingredients.append(", ");
+                ingredients.append(BuiltInRegistries.ITEM.getOptional(item).map(found -> new ItemStack(found).getHoverName()).orElse(Component.literal(id)));
+            }
+            tooltip.add(ingredients.withStyle(ChatFormatting.GRAY));
+        }
+        tooltip.add(Component.empty());
+        TooltipHandler.addDiversityInfoTooltips(tooltip, FoodList.calculateDiversityContribution(food, lastEaten), lastEaten);
+        renderTooltip(graphics, tooltip, mouseX, mouseY);
     }
 }

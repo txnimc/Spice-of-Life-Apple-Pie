@@ -1,39 +1,30 @@
 package com.tarinoita.solsweetpotato.communication;
 
-import com.tarinoita.solsweetpotato.ConfigHandler;
-import net.minecraft.nbt.CompoundTag;
+import com.tarinoita.solsweetpotato.SOLSweetPotato;
+import java.nio.charset.StandardCharsets;
 import net.minecraft.network.FriendlyByteBuf;
-import net.minecraftforge.api.distmarker.Dist;
-import net.minecraftforge.fml.DistExecutor;
-import net.minecraftforge.network.NetworkEvent;
+import toni.lib.networking.ToniPacket;
+//? if >=1.21 {
+import net.minecraft.network.codec.StreamCodec;
+//?} else {
+/*import toni.lib.networking.codecs.StreamCodec;
+*///?}
 
-import java.util.function.Supplier;
+/** Server to client: the server's config file. */
+public final class ConfigMessage extends ToniPacket<ConfigMessage> {
+    final String config;
 
-public class ConfigMessage {
-    private CompoundTag configNBT;
-
-    public ConfigMessage() {
-        this.configNBT = ConfigHandler.serializeConfig();
+    public ConfigMessage(String config) {
+        super(SOLSweetPotato.MOD_ID, "config", StreamCodec.of(ConfigMessage::write, ConfigMessage::read));
+        this.config = config;
     }
 
-    public ConfigMessage(FriendlyByteBuf buffer) {
-        this.configNBT = buffer.readNbt();
+    // as bytes: a pack's list of complexities can be longer than the 32767 characters a text may have
+    private static void write(FriendlyByteBuf buffer, ConfigMessage message) {
+        buffer.writeByteArray(message.config.getBytes(StandardCharsets.UTF_8));
     }
 
-    public void write(FriendlyByteBuf buffer) {
-        buffer.writeNbt(configNBT);
-    }
-
-    public void handle(Supplier<NetworkEvent.Context> context) {
-        DistExecutor.unsafeRunWhenOn(Dist.CLIENT, () -> () -> ConfigMessage.Handler.handle(this, context));
-    }
-
-    private static class Handler {
-        static void handle(ConfigMessage message, Supplier<NetworkEvent.Context> context) {
-            context.get().enqueueWork(() -> {
-                ConfigHandler.deserializeConfig(message.configNBT);
-            });
-            context.get().setPacketHandled(true);
-        }
+    private static ConfigMessage read(FriendlyByteBuf buffer) {
+        return new ConfigMessage(new String(buffer.readByteArray(), StandardCharsets.UTF_8));
     }
 }

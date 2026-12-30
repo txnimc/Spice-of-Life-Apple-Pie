@@ -5,144 +5,136 @@
  */
 package com.tarinoita.solsweetpotato.item.foodcontainer;
 
-import com.tarinoita.solsweetpotato.client.ContainerScreenRegistry;
-import net.minecraft.world.entity.player.Player;
+import net.minecraft.core.NonNullList;
+import net.minecraft.world.Container;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.SimpleContainer;
 import net.minecraft.world.entity.player.Inventory;
-import net.minecraft.world.inventory.*;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.inventory.AbstractContainerMenu;
+import net.minecraft.world.inventory.ContainerInput;
+import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.ItemStack;
-import net.minecraftforge.common.capabilities.ForgeCapabilities;
+import org.jetbrains.annotations.Nullable;
 
+/** The inside of a lunchbag or lunchbox that the player holds. */
+public final class FoodContainer extends AbstractContainerMenu {
+    private static final int PLAYERSIZE = 4 * 9;
+    private static final int OFFHAND_SLOT = 40;
 
-public class FoodContainer extends AbstractContainerMenu {
-    public static final int PLAYERSIZE = 4 * 9;
+    public final int nslots;
 
-    public ItemStack containerItem;
-    public int nslots;
+    private final Inventory playerInventory;
+    /** Only on the server. */
+    private final @Nullable ItemStack box;
+    private final int boxSlot;
 
-    private Inventory playerInventory;
+    /** On the client: the server sends what is inside like for any other menu. */
+    public FoodContainer(FoodContainerItem item, int id, Inventory playerInventory) {
+        this(item, id, playerInventory, new SimpleContainer(item.slots), null,
+            playerInventory.player.getMainHandItem().getItem() == item ? InteractionHand.MAIN_HAND : InteractionHand.OFF_HAND);
+    }
 
-    public FoodContainer(int id, Inventory playerInventory, Player player) {
-        super(ContainerScreenRegistry.FOOD_CONTAINER.get(), id);
+    public FoodContainer(FoodContainerItem item, int id, Inventory playerInventory, ItemStack box, InteractionHand hand) {
+        this(item, id, playerInventory, new BoxContainer(item, box), box, hand);
+    }
 
-        // When we hit the hotkey to open a food container, check held items first
-        if (player.getMainHandItem().getItem() instanceof FoodContainerItem) {
-            containerItem = player.getMainHandItem();
-        }
-        else if (player.getOffhandItem().getItem() instanceof FoodContainerItem) {
-            containerItem = player.getOffhandItem();
-        }
-        else {
-            for (ItemStack stack : playerInventory.items) {
-                if (stack.getItem() instanceof FoodContainerItem) {
-                    containerItem = stack;
-                    break;
-                }
-            }
-        }
-
+    private FoodContainer(FoodContainerItem item, int id, Inventory playerInventory, Container contents, @Nullable ItemStack box, InteractionHand hand) {
+        super(item.menu, id);
         this.playerInventory = playerInventory;
-        containerItem.getCapability(ForgeCapabilities.ITEM_HANDLER).ifPresent(h -> {
-            nslots = h.getSlots();
-            int slotsPerRow = h.getSlots();
-            if (h.getSlots() > 9) {
-                slotsPerRow = h.getSlots() / 2;
-            }
-            int xStart = (2*8 + 9*18 - slotsPerRow * 18) / 2;
-            int yStart = 17 + 18;
-            if (h.getSlots() > 9) {
-                yStart = 17 + (84-36-23)/2;
-            }
-            for (int j = 0; j < h.getSlots(); j++) {
-                int row = j / slotsPerRow;
-                int col = j % slotsPerRow;
-                int xPos = xStart + col * 18;
-                int yPos = yStart + row * 18;
-                this.addSlot(new FoodSlot(h, j, xPos, yPos));
-            }
-        });
+        this.box = box;
+        this.nslots = item.slots;
+        //? if >=1.21.5 {
+        this.boxSlot = hand == InteractionHand.MAIN_HAND ? playerInventory.getSelectedSlot() : OFFHAND_SLOT;
+        //?} else {
+        /*this.boxSlot = hand == InteractionHand.MAIN_HAND ? playerInventory.selected : OFFHAND_SLOT;
+        *///?}
+        for (int i = 0; i < nslots; i++) addSlot(new FoodSlot(contents, i, slotX(i), slotY(i), playerInventory.player));
+        for (int row = 0; row < 3; row++) {
+            for (int column = 0; column < 9; column++) addSlot(new InventorySlot(9 + row * 9 + column, 8 + column * 18, 84 + row * 18));
+        }
+        for (int column = 0; column < 9; column++) addSlot(new InventorySlot(column, 8 + column * 18, 142));
+    }
 
-        layoutPlayerInventorySlots(8, 84);
+    private int slotsPerRow() {
+        return nslots > 9 ? nslots / 2 : nslots;
+    }
+
+    public int slotX(int index) {
+        return (2 * 8 + 9 * 18 - slotsPerRow() * 18) / 2 + index % slotsPerRow() * 18;
+    }
+
+    public int slotY(int index) {
+        return (nslots > 9 ? 17 + (84 - 36 - 23) / 2 : 17 + 18) + index / slotsPerRow() * 18;
     }
 
     @Override
-    public void clicked(int slotId, int dragType, ClickType clickTypeIn, Player player) {
-        if (!(slotId < 0 || slotId >= this.slots.size())) {
-            ItemStack clickedStack = this.slots.get(slotId).getItem();
-            if (clickedStack.getItem() instanceof FoodContainerItem) {
-                //lock the bag in place by quitting early
-                return;
-            }
-        }
-        
-        super.clicked(slotId, dragType, clickTypeIn, player);
+    public void clicked(int slot, int button, ContainerInput input, Player player) {
+        // a number key or the off-hand key would take the box away
+        if (input == ContainerInput.SWAP && button == boxSlot) return;
+        super.clicked(slot, button, input, player);
     }
-    
+
     @Override
-    public ItemStack quickMoveStack(Player player, int slotId) {
-        Slot clickedSlot = slots.get(slotId);
-        if (clickedSlot == null || slotId < 0 || !clickedSlot.hasItem()) {
-            return ItemStack.EMPTY;
-        }
-        
-        ItemStack clickedStack = clickedSlot.getItem();
-        if (!FoodSlot.canHold(clickedStack)) {
-            return ItemStack.EMPTY;
-        }
-        
-        final ItemStack unchangedCopy = clickedStack.copy();
-        if (slotId < nslots) {
-            // Item is in the FoodContainer, move it to inventory
-            if (!moveItemStackTo(clickedStack, nslots, nslots + PLAYERSIZE, false)) {
-                return ItemStack.EMPTY;
-            }
-        } else {
-            // Item is in the inventory, move it to the FoodContainer
-            if (!moveItemStackTo(clickedStack, 0, nslots, false)) {
-                return ItemStack.EMPTY;
-            }
-        }
-        
-        if (clickedStack.isEmpty()) {
-            clickedSlot.set(ItemStack.EMPTY);
-        } else {
-            clickedSlot.setChanged();
-        }
-
-        if (clickedStack.getCount() == unchangedCopy.getCount()) {
-            return ItemStack.EMPTY;
-        }
-
-        clickedSlot.onTake(player, clickedStack);
-        return clickedStack;
-     }
-
-    private int addSlotRange(Inventory handler, int index, int x, int y, int amount, int dx) {
-        for (int i = 0; i < amount; i++) {
-            addSlot(new Slot(handler, index, x, y));
-            x += dx;
-            index++;
-        }
-        return index;
+    public ItemStack quickMoveStack(Player player, int index) {
+        Slot slot = slots.get(index);
+        if (!slot.hasItem() || !slot.mayPickup(player)) return ItemStack.EMPTY;
+        ItemStack stack = slot.getItem();
+        ItemStack before = stack.copy();
+        if (!(index < nslots ? moveItemStackTo(stack, nslots, nslots + PLAYERSIZE, false) : moveItemStackTo(stack, 0, nslots, false))) return ItemStack.EMPTY;
+        if (stack.isEmpty()) slot.set(ItemStack.EMPTY);
+        else slot.setChanged();
+        if (stack.getCount() == before.getCount()) return ItemStack.EMPTY;
+        slot.onTake(player, stack);
+        return before;
     }
 
-    private int addSlotBox(Inventory handler, int index, int x, int y, int horAmount, int dx, int verAmount, int dy) {
-        for (int j = 0; j < verAmount; j++) {
-            index = addSlotRange(handler, index, x, y, horAmount, dx);
-            y += dy;
-        }
-        return index;
-    }
-
-    protected void layoutPlayerInventorySlots(int leftCol, int topRow) {
-        // Player inventory
-        addSlotBox(playerInventory, 9, leftCol, topRow, 9, 18, 3, 18);
-        // Hotbar
-        topRow += 58;
-        addSlotRange(playerInventory, 0, leftCol, topRow, 9, 18);
-    }
-    
     @Override
     public boolean stillValid(Player player) {
-        return true;
+        return box == null || playerInventory.getItem(boxSlot) == box;
+    }
+
+    /** One of the player's own: the open box stays where it is. */
+    private final class InventorySlot extends Slot {
+        InventorySlot(int index, int x, int y) {
+            //? if >=26.4 {
+            super(playerInventory, index, x, y, index < 9 ? Slot.Section.HOTBAR : Slot.Section.INVENTORY);
+            //?} else {
+            /*super(playerInventory, index, x, y);
+            *///?}
+        }
+
+        @Override
+        public boolean mayPickup(Player player) {
+            return getContainerSlot() != boxSlot;
+        }
+
+        @Override
+        public boolean mayPlace(ItemStack stack) {
+            return getContainerSlot() != boxSlot;
+        }
+    }
+
+    /** Every change goes into the box right away. */
+    private static final class BoxContainer extends SimpleContainer {
+        private final ItemStack box;
+        private boolean loaded;
+
+        BoxContainer(FoodContainerItem item, ItemStack box) {
+            super(item.slots);
+            this.box = box;
+            NonNullList<ItemStack> contents = item.getContents(box);
+            for (int i = 0; i < contents.size(); i++) setItem(i, contents.get(i));
+            loaded = true;
+        }
+
+        @Override
+        public void setChanged() {
+            super.setChanged();
+            if (!loaded) return;
+            NonNullList<ItemStack> contents = NonNullList.withSize(getContainerSize(), ItemStack.EMPTY);
+            for (int i = 0; i < contents.size(); i++) contents.set(i, getItem(i));
+            FoodContainerItem.setContents(box, contents);
+        }
     }
 }

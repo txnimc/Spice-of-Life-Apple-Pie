@@ -1,0 +1,90 @@
+# The food book and the config, on both sides (dev/playtest/README.md). Look at the screenshots.
+until chunks
+hud on
+cmd time set 6000
+cmd weather clear
+[>=1.21.11] cmd gamerule advance_time false
+[<1.21.11] cmd gamerule doDaylightCycle false
+[>=1.21.11] cmd gamerule spawn_mobs false
+[<1.21.11] cmd gamerule doMobSpawning false
+[>=1.21.11] cmd gamerule immediate_respawn true
+[<1.21.11] cmd gamerule doImmediateRespawn true
+[>=1.21.11] cmd gamerule show_advancement_messages false
+[<1.21.11] cmd gamerule announceAdvancements false
+java remove_config
+cmd difficulty normal
+cmd gamemode survival @a
+cmd give @a minecraft:stick
+cmd clear @a
+cmd effect give @a minecraft:luck 5
+cmd effect clear @a
+cmd tp @a 0.5 -60 0.5 -90 -10
+cmd solapplepie reload
+cmd solapplepie clear @p
+until still
+slot 1
+until java foods none within 60
+java eat_many 34
+java eat cooked_beef
+wait 5
+cmd item replace entity @p weapon.mainhand with solapplepie:food_book
+until java held solapplepie:food_book within 60
+press use
+until screen FoodBookScreen within 100
+wait 3
+shot book_overview
+java page 2
+java mouse -40 -60
+wait 3
+shot book_foods
+java page 3
+java mouse 0 100
+wait 3
+java page 4
+java mouse 0 -44
+wait 3
+shot book_benefits
+close
+until screen none within 100
+
+# a world's own config: read by /solapplepie reload, completed, sent to the client; a broken one changes nothing
+java write_config [Benefits] / thresholds = [0.5, 1.5, 50] / benefitsUnparsed = ["attribute,generic.max_health,4", "-attribute,max_health,-6;-effect,slowness,0", "attribute,generic.speed,2"] / minFoodsToActivate = 2 / [Miscellaneous] / queueSize = 5 / [Advanced] / endDecay = 5
+cmd solapplepie clear @p
+cmd solapplepie reload
+wait 10
+until java config size 5 within 100
+until java config thresholds 3 within 100
+java config_file /lunchboxBlacklist/
+java config_file /generic.movement_speed,0.01/
+until java max_health 20 within 100
+java eat bread
+wait 5
+until java max_health 20 within 100
+java eat apple
+wait 15
+# 1.16: more than 0.5, less than 1.5
+until java max_health 18 within 100
+until java diversity 1.16 within 100
+[>=1.21] expect slowness /slowness/ data get entity @p active_effects
+[<1.21] expect slowness /Id: 2/ data get entity @p ActiveEffects
+java eat cooked_beef
+wait 5
+until java max_health 24 within 100
+press use
+until screen FoodBookScreen within 100
+java page 3
+wait 3
+shot book_own_rules
+close
+until screen none within 100
+java write_config [Benefits / thresholds = [1
+cmd solapplepie reload
+wait 5
+until java config size 32 within 100
+java config_file /^\[Benefits\n/
+java remove_config
+cmd reload
+wait 40
+until java config size 32 within 100
+until java config thresholds 17 within 100
+cmd solapplepie clear @p
